@@ -9,6 +9,13 @@ import type {
 } from '../types/session_types';
 
 export const dashboardService = {
+  getSessions: async (): Promise<SessionModel[]> => {
+    const response = await api.get<SuccessResponse<SessionModel[]>>(
+      API_ROUTES.SESSIONS
+    );
+    return response.data.data || [];
+  },
+
   createSession: async (payload: CreateSessionPayload): Promise<SessionModel> => {
     const response = await api.post<SuccessResponse<SessionModel>>(
       API_ROUTES.SESSIONS,
@@ -16,6 +23,16 @@ export const dashboardService = {
     );
     if (!response.data.data) {
       throw new Error(response.data.message || 'Error al crear la sesión colaborativa');
+    }
+    return response.data.data;
+  },
+
+  deleteSession: async (sessionId: string): Promise<SessionModel> => {
+    const response = await api.delete<SuccessResponse<SessionModel>>(
+      `${API_ROUTES.SESSIONS}/${encodeURIComponent(sessionId)}`
+    );
+    if (!response.data.data) {
+      throw new Error(response.data.message || 'Error al eliminar la sesión colaborativa');
     }
     return response.data.data;
   },

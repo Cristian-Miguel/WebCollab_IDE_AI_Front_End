@@ -28,6 +28,8 @@ export interface SessionModel {
   estado: string;
   createdAt: string;
   updatedAt: string;
+  participantesCount?: number;
+  participantesActivosCount?: number;
 }
 
 export interface JoinSessionResponseData {

@@ -20,6 +20,19 @@ const initialState: DashboardState = {
   error: null,
 };
 
+export const fetchActiveSessions = createAsyncThunk<SessionModel[], void, { rejectValue: string }>(
+  'dashboard/fetchActiveSessions',
+  async (_, { rejectWithValue }) => {
+    try {
+      return await dashboardService.getSessions();
+    } catch (error: unknown) {
+      const err = error as { response?: { data?: { message?: string } }; message?: string };
+      const message = err.response?.data?.message || err.message || 'Error al obtener las sesiones activas';
+      return rejectWithValue(message);
+    }
+  }
+);
+
 export const createSession = createAsyncThunk<SessionModel, CreateSessionPayload, { rejectValue: string }>(
   'dashboard/createSession',
   async (payload: CreateSessionPayload, { rejectWithValue }) => {
@@ -28,6 +41,20 @@ export const createSession = createAsyncThunk<SessionModel, CreateSessionPayload
     } catch (error: unknown) {
       const err = error as { response?: { data?: { message?: string } }; message?: string };
       const message = err.response?.data?.message || err.message || 'Error al crear la sesión';
+      return rejectWithValue(message);
+    }
+  }
+);
+
+export const deleteSession = createAsyncThunk<string, string, { rejectValue: string }>(
+  'dashboard/deleteSession',
+  async (sessionId: string, { rejectWithValue }) => {
+    try {
+      await dashboardService.deleteSession(sessionId);
+      return sessionId;
+    } catch (error: unknown) {
+      const err = error as { response?: { data?: { message?: string } }; message?: string };
+      const message = err.response?.data?.message || err.message || 'No fue posible eliminar la sesión';
       return rejectWithValue(message);
     }
   }
@@ -81,6 +108,18 @@ export const dashboardSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
+      .addCase(fetchActiveSessions.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchActiveSessions.fulfilled, (state, action: PayloadAction<SessionModel[]>) => {
+        state.loading = false;
+        state.sessions = action.payload;
+      })
+      .addCase(fetchActiveSessions.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload || 'No fue posible obtener las sesiones activas';
+      })
       .addCase(createSession.pending, (state) => {
         state.loading = true;
         state.error = null;
@@ -93,6 +132,18 @@ export const dashboardSlice = createSlice({
       .addCase(createSession.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload || 'Fallo al crear la sesión';
+      })
+      .addCase(deleteSession.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(deleteSession.fulfilled, (state, action: PayloadAction<string>) => {
+        state.loading = false;
+        state.sessions = state.sessions.filter((s) => s.id !== action.payload);
+      })
+      .addCase(deleteSession.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload || 'No fue posible eliminar la sesión';
       })
       .addCase(joinSession.pending, (state) => {
         state.loading = true;

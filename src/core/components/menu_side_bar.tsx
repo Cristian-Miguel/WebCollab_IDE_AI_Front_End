@@ -16,6 +16,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import DashboardRoundedIcon from '@mui/icons-material/DashboardRounded';
 import AddBoxRoundedIcon from '@mui/icons-material/AddBoxRounded';
 import MeetingRoomRoundedIcon from '@mui/icons-material/MeetingRoomRounded';
+import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import TerminalRoundedIcon from '@mui/icons-material/TerminalRounded';
@@ -42,6 +43,12 @@ const MENU_ITEMS: MenuItemConfig[] = [
     name: 'Dashboard',
     path: '/dashboard',
     icon: DashboardRoundedIcon,
+  },
+  {
+    id: 'sessions',
+    name: 'Sesiones Activas',
+    path: '/sessions',
+    icon: GroupsRoundedIcon,
   },
   {
     id: 'create-session',
@@ -157,6 +164,7 @@ const MenuSideBar: React.FC<MenuSideBarProps> = ({ isOpen, onClose }) => {
             const isSelected =
               item.action !== 'create-session' &&
               (location.pathname === item.path ||
+                (item.id === 'sessions' && location.pathname.startsWith('/sessions')) ||
                 (item.id === 'workspace' && location.pathname.startsWith('/workspace')) ||
                 (item.id === 'profile' && (location.pathname === '/settings' || location.pathname === '/profile')));
 
