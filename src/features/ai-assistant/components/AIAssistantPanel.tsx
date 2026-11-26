@@ -9,6 +9,7 @@ import {
   AlertTitle,
   CircularProgress,
   Chip,
+  LinearProgress,
 } from '@mui/material';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import { useAppDispatch, useAppSelector } from '../../../core/hooks/redux_hooks';
@@ -22,15 +23,23 @@ import {
 import { updateFileContent } from '../../editor/store/editorSlice';
 import { getOrCreateSessionYDoc } from '../../preview/utils/yjsDocRegistry';
 import { SuggestionDiff } from './SuggestionDiff';
+import type { EditorLanguage } from '../../editor/types/editor_types';
 
 interface AIAssistantPanelProps {
   sessionId?: string;
 }
 
+const normalizeEditorLanguage = (lang?: string): EditorLanguage => {
+  const lower = (lang || 'html').toLowerCase().trim();
+  if (lower === 'css') return 'css';
+  if (lower === 'javascript' || lower === 'js') return 'javascript';
+  return 'html';
+};
+
 /**
  * Panel de Asistencia mediante Inteligencia Artificial (HU-16 y HU-27).
- * Permite solicitar sugerencias de código para el archivo activo, aplicarlas al editor y Y.Doc,
- * y captura errores 429 Too Many Requests mostrando una alerta informativa mediante `handleApiError`.
+ * Envía exactamente los campos exigidos por ai.validator.ts (contextoCodigo, lenguaje, promptUsuario),
+ * muestra indicador de carga mientras responde qwen2.5-coder:7b y renderiza el texto/código devuelto.
  */
 export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ sessionId }) => {
   const dispatch = useAppDispatch();
@@ -42,17 +51,35 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ sessionId })
   const [appliedSuccess, setAppliedSuccess] = useState(false);
 
   const currentFile = files[activeFile];
+  const validLanguage = normalizeEditorLanguage(currentFile?.language);
 
-  const handleRequestSuggestion = async () => {
+  const handleRequestSuggestion = async (event?: React.FormEvent) => {
+    if (event) {
+      event.preventDefault();
+    }
+    if (loading) {
+      return;
+    }
+
     setAppliedSuccess(false);
     dispatch(clearAIError());
 
+    const safeContext =
+      typeof currentFile?.content === 'string' && currentFile.content.trim().length > 0
+        ? currentFile.content
+        : `/* Archivo ${activeFile} */`;
+
+    const safePrompt =
+      promptUsuario.trim().length > 0
+        ? promptUsuario.trim()
+        : `Optimiza y completa el código ${validLanguage.toUpperCase()} siguiendo buenas prácticas.`;
+
     const resultAction = await dispatch(
       requestAISuggestion({
-        contextoCodigo: currentFile.content,
-        lenguaje: currentFile.language,
-        promptUsuario: promptUsuario.trim() || undefined,
-        sesionId: sessionId,
+        contextoCodigo: safeContext,
+        lenguaje: validLanguage,
+        promptUsuario: safePrompt,
+        ...(sessionId ? { sesionId: sessionId } : {}),
       })
     );
 
@@ -66,6 +93,8 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ sessionId })
   };
 
   const handleApplyToEditor = (suggestedCode: string) => {
+    if (!suggestedCode) return;
+
     dispatch(
       updateFileContent({
         fileName: activeFile,
@@ -86,6 +115,9 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ sessionId })
     setAppliedSuccess(true);
   };
 
+  const suggestedText =
+    currentSuggestion?.sugerencia || currentSuggestion?.respuesta || '';
+
   return (
     <Paper
       elevation={3}
@@ -102,7 +134,7 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ sessionId })
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <AutoAwesomeRoundedIcon color="secondary" />
           <Typography variant="subtitle1" fontWeight={700}>
-            Asistente de Código con IA
+            Asistente de Código con IA (qwen2.5-coder:7b)
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -116,34 +148,47 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ sessionId })
             size="small"
             color="secondary"
             variant="outlined"
-            label={`Contexto: ${currentFile.label} (${currentFile.language.toUpperCase()})`}
+            label={`Contexto: ${currentFile.label} (${validLanguage.toUpperCase()})`}
           />
         </Box>
       </Box>
 
-      <Box sx={{ display: 'flex', gap: 1.5, flexDirection: { xs: 'column', sm: 'row' } }}>
+      <Box
+        component="form"
+        onSubmit={handleRequestSuggestion}
+        sx={{ display: 'flex', gap: 1.5, flexDirection: { xs: 'column', sm: 'row' } }}
+      >
         <TextField
           fullWidth
           size="small"
-          label="Instrucción para la IA (opcional)"
+          label="Instrucción para la IA"
           placeholder="Ej: Agrega validación de formulario o mejora el diseño..."
           value={promptUsuario}
           onChange={(e) => setPromptUsuario(e.target.value)}
           disabled={loading}
         />
         <Button
+          type="submit"
           variant="contained"
           color="secondary"
           startIcon={
             loading ? <CircularProgress size={18} color="inherit" /> : <AutoAwesomeRoundedIcon />
           }
-          onClick={handleRequestSuggestion}
           disabled={loading}
           sx={{ borderRadius: 2, px: 2.5, textTransform: 'none', fontWeight: 700, whiteSpace: 'nowrap' }}
         >
-          {loading ? 'Generando...' : 'Pedir Sugerencia IA'}
+          {loading ? 'Generando con IA...' : 'Pedir Sugerencia IA'}
         </Button>
       </Box>
+
+      {loading && (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+          <LinearProgress color="secondary" sx={{ borderRadius: 1 }} />
+          <Typography variant="caption" color="text.secondary">
+            Consultando modelo local <strong>qwen2.5-coder:7b</strong> en Ollama... Esto puede tardar unos segundos.
+          </Typography>
+        </Box>
+      )}
 
       {error && (
         <Alert
@@ -163,11 +208,11 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ sessionId })
         </Alert>
       )}
 
-      {currentSuggestion && (
+      {currentSuggestion && suggestedText && (
         <SuggestionDiff
           originalCode={currentFile.content}
-          suggestedCode={currentSuggestion.sugerencia || currentSuggestion.respuesta}
-          language={currentSuggestion.lenguaje || currentFile.language}
+          suggestedCode={suggestedText}
+          language={currentSuggestion.lenguaje || validLanguage}
           onApply={handleApplyToEditor}
           onDismiss={() => dispatch(clearAISuggestion())}
         />
