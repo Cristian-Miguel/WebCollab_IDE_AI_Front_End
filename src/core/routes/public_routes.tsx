@@ -34,13 +34,7 @@ export const PublicRoutes: RouteConfig[] = [
   },
   {
     name: 'Validación de Correo',
-    path: '/validate-email/:token', // Asume que el token se pasa por URL
+    path: '/validate-email/:token',
     element: <ValidatedEmailPage/>,
-  },
-  {
-    name: 'Raíz',
-    path: '/',
-    index: true,
-    element: <LoginPage/>,
   },
 ];

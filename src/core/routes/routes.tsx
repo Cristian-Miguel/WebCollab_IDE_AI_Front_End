@@ -57,9 +57,13 @@ export const AppRouter: React.FC = () => {
       <Routes>
         <Route element={<ProtectedRoute />}>
           <Route path="/" element={<MainLayout />}>
-            {PrivateRoutes.map((route) => (
-              <Route key={route.path} path={route.path} element={route.element} />
-            ))}
+            {PrivateRoutes.map((route) =>
+              route.index ? (
+                <Route key="private-index" index element={route.element} />
+              ) : (
+                <Route key={route.path} path={route.path} element={route.element} />
+              )
+            )}
           </Route>
         </Route>
 

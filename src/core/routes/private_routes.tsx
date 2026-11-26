@@ -1,5 +1,5 @@
 import { type ReactNode } from 'react';
-import HomePage from '../../features/home/ui/page/home_page';
+import DashboardPage from '../../features/dashboard/DashboardPage';
 import SettingsPage from '../../features/user/ui/page/setting_page';
 import WorkspacePage from '../../features/ide/ui/page/workspace_page';
 import SessionsPage from '../../features/dashboard/ui/page/sessions_page';
@@ -13,9 +13,20 @@ interface RouteConfig {
 
 export const PrivateRoutes: RouteConfig[] = [
   {
-    name: 'Home/Dashboard',
+    name: 'Raíz / Dashboard',
+    path: '/',
+    index: true,
+    element: <DashboardPage />,
+  },
+  {
+    name: 'Home / Dashboard',
+    path: '/home',
+    element: <DashboardPage />,
+  },
+  {
+    name: 'Panel de Control (Dashboard)',
     path: '/dashboard',
-    element: <HomePage />,
+    element: <DashboardPage />,
   },
   {
     name: 'Sesiones Colaborativas Activas',

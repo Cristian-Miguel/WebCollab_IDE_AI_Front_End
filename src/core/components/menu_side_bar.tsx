@@ -164,6 +164,10 @@ const MenuSideBar: React.FC<MenuSideBarProps> = ({ isOpen, onClose }) => {
             const isSelected =
               item.action !== 'create-session' &&
               (location.pathname === item.path ||
+                (item.id === 'dashboard' &&
+                  (location.pathname === '/' ||
+                    location.pathname === '/home' ||
+                    location.pathname === '/dashboard')) ||
                 (item.id === 'sessions' && location.pathname.startsWith('/sessions')) ||
                 (item.id === 'workspace' && location.pathname.startsWith('/workspace')) ||
                 (item.id === 'profile' && (location.pathname === '/settings' || location.pathname === '/profile')));
