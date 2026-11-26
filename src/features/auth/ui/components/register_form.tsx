@@ -22,7 +22,7 @@ import { useAuth } from '../../hook/use_auth';
 import type { RegisterInputs } from '../../model/auth_model';
 
 const RegisterForm: React.FC = () => {
-  const { loginSuccess, loading: initializing } = useAuth();
+  const { loginSuccess } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,10 +68,9 @@ const RegisterForm: React.FC = () => {
     }
   };
 
-  const disabled = loading || initializing;
   const passwordAdornment = (visible: boolean, toggle: () => void, label: string) => (
     <InputAdornment position="end">
-      <IconButton aria-label={label} onClick={toggle} edge="end" disabled={disabled}>
+      <IconButton aria-label={label} onClick={toggle} edge="end" disabled={loading}>
         {visible ? <VisibilityOffOutlinedIcon /> : <VisibilityOutlinedIcon />}
       </IconButton>
     </InputAdornment>
@@ -99,7 +98,7 @@ const RegisterForm: React.FC = () => {
               label="Nombre completo"
               autoComplete="name"
               fullWidth
-              disabled={disabled}
+              disabled={loading}
               error={Boolean(errors.fullName)}
               helperText={errors.fullName?.message}
             />
@@ -111,7 +110,7 @@ const RegisterForm: React.FC = () => {
               type="email"
               autoComplete="email"
               fullWidth
-              disabled={disabled}
+              disabled={loading}
               error={Boolean(errors.email)}
               helperText={errors.email?.message}
             />
@@ -123,7 +122,7 @@ const RegisterForm: React.FC = () => {
               type="date"
               autoComplete="bday"
               fullWidth
-              disabled={disabled}
+              disabled={loading}
               slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: new Date().toISOString().slice(0, 10) } }}
               error={Boolean(errors.birthDate)}
               helperText={errors.birthDate?.message}
@@ -136,7 +135,7 @@ const RegisterForm: React.FC = () => {
               type={showPassword ? 'text' : 'password'}
               autoComplete="new-password"
               fullWidth
-              disabled={disabled}
+              disabled={loading}
               InputProps={{ endAdornment: passwordAdornment(showPassword, () => setShowPassword((value) => !value), showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña') }}
               error={Boolean(errors.password)}
               helperText={errors.password?.message || '8–16 caracteres; incluye mayúscula, número y símbolo.'}
@@ -149,14 +148,14 @@ const RegisterForm: React.FC = () => {
               type={showConfirmation ? 'text' : 'password'}
               autoComplete="new-password"
               fullWidth
-              disabled={disabled}
+              disabled={loading}
               InputProps={{ endAdornment: passwordAdornment(showConfirmation, () => setShowConfirmation((value) => !value), showConfirmation ? 'Ocultar confirmación' : 'Mostrar confirmación') }}
               error={Boolean(errors.confirmPassword)}
               helperText={errors.confirmPassword?.message}
             />
           </Grid>
         </Grid>
-        <Button type="submit" variant="contained" fullWidth size="large" className="auth-submit" disabled={disabled}>
+        <Button type="submit" variant="contained" fullWidth size="large" className="auth-submit" disabled={loading}>
           {loading ? 'Creando tu cuenta…' : 'Crear cuenta'}
         </Button>
       </Box>

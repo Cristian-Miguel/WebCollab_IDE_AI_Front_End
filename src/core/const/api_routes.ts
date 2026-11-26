@@ -21,6 +21,8 @@ export const API_ROUTES = {
   VALIDATE_EMAIL_TOKEN: `${API_BASE_URL}/auth/email/validate`,
   RESEND_VALIDATE_EMAIL: `${API_BASE_URL}/auth/email/validate/request`,
 
+  // Rutas del módulo de usuario y perfil propio (/users/me)
+  USERS_ME: `${API_BASE_URL}/users/me`,
   USER_BY_ID: `${API_BASE_URL}/user/:uuid`, // necesita el UUID al final
   CREATE_USER: `${API_BASE_URL}/user`,
   UPDATE_USER: `${API_BASE_URL}/user`,

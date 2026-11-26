@@ -21,6 +21,7 @@ const ForgotPasswordForm: React.FC = () => {
   const {
     register,
     handleSubmit,
+    reset,
     formState: { errors },
   } = useForm<ForgotPasswordFormInputs>({
     resolver: zodResolver(schema),
@@ -40,6 +41,12 @@ const ForgotPasswordForm: React.FC = () => {
     }
   };
 
+  const handleRetryAnotherEmail = () => {
+    setSubmitted(false);
+    setError(null);
+    reset({ email: '' });
+  };
+
   return (
     <Box className="auth-form auth-form-compact">
       <Typography className="auth-eyebrow">RECUPERACIÓN DE CUENTA</Typography>
@@ -49,9 +56,20 @@ const ForgotPasswordForm: React.FC = () => {
       </Typography>
 
       {submitted && (
-        <Alert severity="success" role="status" sx={{ mb: 2.5 }}>
-          Si el correo está registrado, recibirás las instrucciones en tu bandeja de entrada.
-        </Alert>
+        <Box sx={{ mb: 2.5 }}>
+          <Alert severity="success" role="status" sx={{ mb: 2 }}>
+            Si el correo está registrado, recibirás las instrucciones en tu bandeja de entrada.
+          </Alert>
+          <Button
+            type="button"
+            variant="outlined"
+            fullWidth
+            size="medium"
+            onClick={handleRetryAnotherEmail}
+          >
+            Enviar a otro correo
+          </Button>
+        </Box>
       )}
       {error && <Alert severity="error" role="alert" sx={{ mb: 2.5 }}>{error}</Alert>}
 

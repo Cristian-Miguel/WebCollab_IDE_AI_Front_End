@@ -12,6 +12,7 @@ export interface AuthState {
 export const AUTH_ACTION_TYPES = {
   LOGIN_SUCCESS: 'AUTH/LOGIN_SUCCESS',
   LOGOUT: 'AUTH/LOGOUT',
+  UPDATE_USER: 'AUTH/UPDATE_USER',
   LOADING: 'AUTH/LOADING',
   ERROR: 'AUTH/ERROR',
   READY: 'AUTH/READY',
@@ -20,6 +21,7 @@ export const AUTH_ACTION_TYPES = {
 export type AuthAction =
   | { type: typeof AUTH_ACTION_TYPES.LOGIN_SUCCESS; payload: { user: AuthUser; accessToken: string } }
   | { type: typeof AUTH_ACTION_TYPES.LOGOUT }
+  | { type: typeof AUTH_ACTION_TYPES.UPDATE_USER; payload: { user: Partial<AuthUser>; accessToken?: string } }
   | { type: typeof AUTH_ACTION_TYPES.LOADING; payload: boolean }
   | { type: typeof AUTH_ACTION_TYPES.ERROR; payload: string | null }
   | { type: typeof AUTH_ACTION_TYPES.READY };

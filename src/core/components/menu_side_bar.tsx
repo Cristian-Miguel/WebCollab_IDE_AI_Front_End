@@ -9,6 +9,7 @@ import {
   Typography,
   Divider,
   Box,
+  CircularProgress,
 } from '@mui/material';
 import { useAuth } from '../../features/auth/hook/use_auth';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -19,6 +20,8 @@ import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import TerminalRoundedIcon from '@mui/icons-material/TerminalRounded';
 import { CreateSessionModal } from '../../features/dashboard/ui/components/create_session_modal';
+import { clearTokens } from '../config/jwt_manage';
+import { closeAllActiveConnections } from '../config/socket';
 
 interface MenuSideBarProps {
   isOpen: boolean;
@@ -66,6 +69,7 @@ const MenuSideBar: React.FC<MenuSideBarProps> = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const handleMenuClick = (item: MenuItemConfig) => {
     onClose();
@@ -76,10 +80,28 @@ const MenuSideBar: React.FC<MenuSideBarProps> = ({ isOpen, onClose }) => {
     navigate(item.path);
   };
 
-  const handleLogout = () => {
-    logout();
-    onClose();
-    navigate('/login');
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await logout();
+    } finally {
+      try {
+        closeAllActiveConnections();
+      } catch {
+        // ignore
+      }
+      try {
+        localStorage.clear();
+        sessionStorage.clear();
+      } catch {
+        // ignore
+      }
+      clearTokens();
+      setIsLoggingOut(false);
+      onClose();
+      navigate('/login', { replace: true });
+    }
   };
 
   return (
@@ -168,6 +190,7 @@ const MenuSideBar: React.FC<MenuSideBarProps> = ({ isOpen, onClose }) => {
           <ListItem disablePadding>
             <ListItemButton
               onClick={handleLogout}
+              disabled={isLoggingOut}
               sx={{
                 borderRadius: 2,
                 py: 1.2,
@@ -175,10 +198,10 @@ const MenuSideBar: React.FC<MenuSideBarProps> = ({ isOpen, onClose }) => {
               }}
             >
               <ListItemIcon sx={{ minWidth: 40, color: 'error.main' }}>
-                <LogoutRoundedIcon />
+                {isLoggingOut ? <CircularProgress size={20} color="error" /> : <LogoutRoundedIcon />}
               </ListItemIcon>
               <ListItemText
-                primary="Cerrar Sesión"
+                primary={isLoggingOut ? 'Cerrando Sesión…' : 'Cerrar Sesión'}
                 primaryTypographyProps={{
                   fontWeight: 600,
                   fontSize: '0.92rem',

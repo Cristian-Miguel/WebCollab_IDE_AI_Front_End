@@ -12,7 +12,7 @@ import { useAuth } from '../../hook/use_auth';
 
 const LoginForm: React.FC = () => {
   const navigate = useNavigate();
-  const { loginSuccess, loading: initializing } = useAuth();
+  const { loginSuccess } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -40,8 +40,6 @@ const LoginForm: React.FC = () => {
     }
   };
 
-  const disabled = loading || initializing;
-
   return (
     <Box className="auth-form">
       <Box className="auth-mobile-brand">
@@ -64,7 +62,7 @@ const LoginForm: React.FC = () => {
           autoComplete="email"
           fullWidth
           autoFocus
-          disabled={disabled}
+          disabled={loading}
           error={Boolean(errors.email)}
           helperText={errors.email?.message}
           sx={{ mb: 2.2 }}
@@ -75,7 +73,7 @@ const LoginForm: React.FC = () => {
           type={showPassword ? 'text' : 'password'}
           autoComplete="current-password"
           fullWidth
-          disabled={disabled}
+          disabled={loading}
           error={Boolean(errors.password)}
           helperText={errors.password?.message}
           InputProps={{
@@ -85,7 +83,7 @@ const LoginForm: React.FC = () => {
                   aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
                   onClick={() => setShowPassword((visible) => !visible)}
                   edge="end"
-                  disabled={disabled}
+                  disabled={loading}
                 >
                   {showPassword ? <VisibilityOffOutlinedIcon /> : <VisibilityOutlinedIcon />}
                 </IconButton>
@@ -104,7 +102,7 @@ const LoginForm: React.FC = () => {
           fullWidth
           size="large"
           className="auth-submit"
-          disabled={disabled}
+          disabled={loading}
         >
           {loading ? 'Validando acceso…' : 'Entrar a mi espacio'}
         </Button>

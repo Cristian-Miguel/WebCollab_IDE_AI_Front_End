@@ -1,20 +1,18 @@
-// src/components/header.tsx
-
 import React, { useState } from 'react';
-import { Alert, AppBar, Toolbar, Typography, IconButton, Box, Button, Menu, MenuItem } from '@mui/material';
+import { AppBar, Toolbar, Typography, IconButton, Box, Button, Menu, MenuItem, Avatar } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
 import AccountCircle from '@mui/icons-material/AccountCircle';
 import { useAuth } from '../../features/auth/hook/use_auth';
 import { useNavigate } from 'react-router-dom';
-import { logoutToken } from '../../features/auth/service/auth_service';
-import MenuSideBar from './menu_side_bar'; 
+import MenuSideBar from './menu_side_bar';
+import { clearTokens } from '../config/jwt_manage';
+import { closeAllActiveConnections } from '../config/socket';
 
 const Header: React.FC = () => {
   const { user, logout, userRole } = useAuth();
   const navigate = useNavigate();
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [logoutError, setLogoutError] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const handleMenu = (event: React.MouseEvent<HTMLElement>) => {
@@ -27,23 +25,35 @@ const Header: React.FC = () => {
 
   const handleLogout = async () => {
     handleClose();
-    setLogoutError(null);
+    if (isLoggingOut) return;
     setIsLoggingOut(true);
     try {
-      await logoutToken();
-      logout();
-      navigate('/login', { replace: true });
-    } catch (error) {
-      setLogoutError(error instanceof Error ? error.message : 'No fue posible cerrar la sesión.');
+      await logout();
     } finally {
+      try {
+        closeAllActiveConnections();
+      } catch {
+        // ignore
+      }
+      try {
+        localStorage.clear();
+        sessionStorage.clear();
+      } catch {
+        // ignore
+      }
+      clearTokens();
       setIsLoggingOut(false);
+      navigate('/login', { replace: true });
     }
   };
 
   const handleProfileClick = () => {
     handleClose();
-    // Redirigir a la página de configuración de usuario (self-config)
     navigate('/settings');
+  };
+
+  const handleBrandClick = () => {
+    navigate('/dashboard');
   };
 
   return (
@@ -62,15 +72,19 @@ const Header: React.FC = () => {
         </IconButton>
 
         {/* Logo/Nombre de la Aplicación */}
-        <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
-          {/* Aquí iría el ícono de la empresa o el logo */}
-          {userRole} Dashboard
+        <Typography
+          variant="h6"
+          component="div"
+          onClick={handleBrandClick}
+          sx={{ flexGrow: 1, cursor: 'pointer', fontWeight: 700 }}
+        >
+          Nexo · {userRole ? userRole.toUpperCase() : 'IDE'} Dashboard
         </Typography>
 
         {/* Menú de Usuario */}
         {user ? (
-          <Box>
-            <Button color="inherit" onClick={handleMenu}>
+          <Box sx={{ display: 'flex', alignItems: 'center' }}>
+            <Button color="inherit" onClick={handleMenu} sx={{ textTransform: 'none' }}>
               {user.email}
             </Button>
             <IconButton
@@ -81,7 +95,11 @@ const Header: React.FC = () => {
               onClick={handleMenu}
               color="inherit"
             >
-              <AccountCircle />
+              {user.profileImageUrl ? (
+                <Avatar src={user.profileImageUrl} alt={user.email} sx={{ width: 32, height: 32 }} />
+              ) : (
+                <AccountCircle />
+              )}
             </IconButton>
             <Menu
               id="menu-appbar"
@@ -113,11 +131,6 @@ const Header: React.FC = () => {
       
       {/* Sidebar (Drawer) */}
       <MenuSideBar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
-      {logoutError && (
-        <Alert severity="error" onClose={() => setLogoutError(null)} sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: 1400 }}>
-          {logoutError}
-        </Alert>
-      )}
     </AppBar>
   );
 };

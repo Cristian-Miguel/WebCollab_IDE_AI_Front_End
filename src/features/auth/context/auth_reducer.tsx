@@ -27,6 +27,18 @@ export const authReducer = (state: AuthState = authInitialState, action: AuthAct
       clearTokens();
       return {
         ...authInitialState,
+        loading: false,
+      };
+
+    case AUTH_ACTION_TYPES.UPDATE_USER:
+      if (action.payload.accessToken) {
+        saveTokens(action.payload.accessToken);
+      }
+      return {
+        ...state,
+        user: state.user ? { ...state.user, ...action.payload.user } : (action.payload.user as AuthUser),
+        loading: false,
+        error: null,
       };
 
     case AUTH_ACTION_TYPES.LOADING:

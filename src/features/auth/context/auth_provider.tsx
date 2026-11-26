@@ -3,26 +3,22 @@ import { Provider, useSelector, useDispatch } from 'react-redux';
 import { store, type RootState, type AppDispatch } from '../../../core/config/store'; 
 import { ThemeProvider } from '@mui/material/styles';
 import { createCustomTheme } from '../../../core/config/theme_manage';
-import { AuthContext } from './auth_context'; // <-- Componente Context
+import { AuthContext } from './auth_context';
 import { type AuthUser, AUTH_ACTION_TYPES } from './auth_types';
 import { clearTokens } from '../../../core/config/jwt_manage';
-import { restoreSession } from '../service/auth_service';
+import { closeAllActiveConnections } from '../../../core/config/socket';
+import { restoreSession, logoutToken } from '../service/auth_service';
 
-// El componente principal que envuelve toda la App
 interface AppProvidersProps {
   children: React.ReactNode;
 }
 
 const theme = createCustomTheme();
 
-// ----------------------------------------------------
-// 1. Componente que maneja la lógica del AuthContext (DENTRO del Redux Provider)
 const AuthContextProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    // 1. Obtener estado y dispatcher de Redux (usando RootState y AppDispatch)
     const authState = useSelector((state: RootState) => state.auth);
     const dispatch = useDispatch<AppDispatch>();
     
-    // 2. Definir funciones de acción
     const loginSuccess = useCallback((user: AuthUser, accessToken: string) => {
         dispatch({
             type: AUTH_ACTION_TYPES.LOGIN_SUCCESS,
@@ -30,15 +26,42 @@ const AuthContextProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
     }, [dispatch]);
 
-    const logout = useCallback(() => {
-        dispatch({ type: AUTH_ACTION_TYPES.LOGOUT });
+    const logout = useCallback(async () => {
+        try {
+            await logoutToken();
+        } catch {
+            // Ignorar errores de red o token expirado durante logout
+        } finally {
+            try {
+                closeAllActiveConnections();
+            } catch {
+                // ignore
+            }
+            try {
+                localStorage.clear();
+                sessionStorage.clear();
+            } catch {
+                // ignore
+            }
+            clearTokens();
+            dispatch({ type: AUTH_ACTION_TYPES.LOGOUT });
+        }
     }, [dispatch]);
 
-    // 3. Lógica de inicialización: Revisar tokens al cargar la app
     useEffect(() => {
         let mounted = true;
 
-        const handleSessionExpired = () => dispatch({ type: AUTH_ACTION_TYPES.LOGOUT });
+        const handleSessionExpired = () => {
+            try {
+                closeAllActiveConnections();
+                localStorage.clear();
+                sessionStorage.clear();
+            } catch {
+                // ignore
+            }
+            clearTokens();
+            dispatch({ type: AUTH_ACTION_TYPES.LOGOUT });
+        };
         window.addEventListener('auth:session-expired', handleSessionExpired);
 
         void restoreSession()
@@ -58,7 +81,6 @@ const AuthContextProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
     }, [dispatch, loginSuccess]);
     
-    // 4. Crear el valor del Contexto (userRole expuesto)
     const contextValue = useMemo(() => ({
         ...authState,
         dispatch,
@@ -67,23 +89,17 @@ const AuthContextProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userRole: authState.user?.role || 'public', 
     }), [authState, dispatch, loginSuccess, logout]);
 
-    // 5. Provee el Contexto a los hijos
     return (
         <AuthContext.Provider value={contextValue}> 
             {children}
         </AuthContext.Provider>
     );
 };
-// ----------------------------------------------------
-
 
 const AuthProvider: React.FC<AppProvidersProps> = ({ children }) => {
   return (
-    // 1. Redux Provider
     <Provider store={store}>
-      {/* 2. MUI Theme Provider */}
       <ThemeProvider theme={theme}>
-        {/* 3. El Contexto de Autenticación */}
         <AuthContextProvider>
             {children} 
         </AuthContextProvider>

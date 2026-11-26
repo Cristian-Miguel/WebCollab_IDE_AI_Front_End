@@ -1,6 +1,7 @@
 export interface UserTokenPayload {
   sub: string;
   email: string;
+  fullName?: string;
   profileImageUrl?: string;
   role: string;
   type: string;
