@@ -1,7 +1,12 @@
 import api from '../../../core/config/api_manage';
-import { API_ROUTES } from '../../../core/const/api_routes';
+import { API_BASE_URL, API_ROUTES } from '../../../core/const/api_routes';
 import type { SuccessResponse } from '../../../core/model/success_response';
-import type { CreateSessionPayload, JoinSessionResponseData, SessionModel } from '../types/session_types';
+import type {
+  CreateSessionPayload,
+  DashboardStatsModel,
+  JoinSessionResponseData,
+  SessionModel,
+} from '../types/session_types';
 
 export const dashboardService = {
   createSession: async (payload: CreateSessionPayload): Promise<SessionModel> => {
@@ -22,6 +27,16 @@ export const dashboardService = {
     );
     if (!response.data.data) {
       throw new Error(response.data.message || 'Error al unirse a la sesión colaborativa');
+    }
+    return response.data.data;
+  },
+
+  getDashboardStats: async (): Promise<DashboardStatsModel> => {
+    const response = await api.get<SuccessResponse<DashboardStatsModel>>(
+      `${API_BASE_URL}/dashboard/stats`
+    );
+    if (!response.data.data) {
+      throw new Error(response.data.message || 'Error al obtener las estadísticas del panel');
     }
     return response.data.data;
   },

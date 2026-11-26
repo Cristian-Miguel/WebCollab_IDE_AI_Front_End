@@ -3,6 +3,7 @@ import { dashboardService } from '../services/dashboard_service';
 import type {
   CreateSessionPayload,
   DashboardState,
+  DashboardStatsModel,
   JoinSessionResponseData,
   SessionModel,
   SessionParticipantModel,
@@ -12,6 +13,9 @@ const initialState: DashboardState = {
   sessions: [],
   currentSession: null,
   participants: [],
+  stats: null,
+  statsLoading: false,
+  statsError: null,
   loading: false,
   error: null,
 };
@@ -47,12 +51,26 @@ export const joinSession = createAsyncThunk<JoinSessionResponseData, string, { r
   }
 );
 
+export const fetchDashboardStats = createAsyncThunk<DashboardStatsModel, void, { rejectValue: string }>(
+  'dashboard/fetchStats',
+  async (_, { rejectWithValue }) => {
+    try {
+      return await dashboardService.getDashboardStats();
+    } catch (error: unknown) {
+      const err = error as { response?: { data?: { message?: string } }; message?: string };
+      const message = err.response?.data?.message || err.message || 'Error al obtener las métricas del dashboard';
+      return rejectWithValue(message);
+    }
+  }
+);
+
 export const dashboardSlice = createSlice({
   name: 'dashboard',
   initialState,
   reducers: {
     clearDashboardError: (state) => {
       state.error = null;
+      state.statsError = null;
     },
     setCurrentSession: (state, action: PayloadAction<SessionModel | null>) => {
       state.currentSession = action.payload;
@@ -88,6 +106,18 @@ export const dashboardSlice = createSlice({
       .addCase(joinSession.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload || 'No fue posible unirse a la sesión';
+      })
+      .addCase(fetchDashboardStats.pending, (state) => {
+        state.statsLoading = true;
+        state.statsError = null;
+      })
+      .addCase(fetchDashboardStats.fulfilled, (state, action: PayloadAction<DashboardStatsModel>) => {
+        state.statsLoading = false;
+        state.stats = action.payload;
+      })
+      .addCase(fetchDashboardStats.rejected, (state, action) => {
+        state.statsLoading = false;
+        state.statsError = action.payload || 'No fue posible obtener las métricas del dashboard';
       });
   },
 });
