@@ -5,10 +5,10 @@ import { MonacoBinding } from 'y-monaco';
 import { YJS_WS_BASE_URL } from '../../../core/const/api_routes';
 import { getAccessToken } from '../../../core/config/jwt_manage';
 import { useAppDispatch } from '../../../core/hooks/redux_hooks';
-import { updateFileContent } from '../store/editorSlice';
+import { updateFileContent, resetEditorFiles } from '../store/editorSlice';
 import { setSyncLatencyMs } from '../../presence/store/presenceSlice';
 import { getOrCreateSessionYDoc, destroySessionYDoc } from '../../preview/utils/yjsDocRegistry';
-import type { EditorFileName } from '../types/editor_types';
+import { FILE_TO_YTEXT_KEY, type EditorFileName } from '../types/editor_types';
 
 interface UseYjsMonacoOptions {
   sessionId?: string;
@@ -18,6 +18,19 @@ interface UseYjsMonacoOptions {
   userName?: string;
 }
 
+const FILE_entries: Array<[EditorFileName, 'html' | 'css' | 'javascript']> = [
+  ['index.html', 'html'],
+  ['styles.css', 'css'],
+  ['script.js', 'javascript'],
+];
+
+/**
+ * Hook que administra la conexión Yjs (WebsocketProvider) y el enlace exclusivo de y-monaco (MonacoBinding):
+ * - Usa exactamente las tres llaves CRDT separadas: ydoc.getText('html'), ydoc.getText('css') y ydoc.getText('javascript').
+ * - Compatible con React 19 StrictMode: destruye un Y.Doc previo antes de crear un nuevo WebsocketProvider
+ *   para evitar duplicación al reconectar o desmontar/montar en desarrollo.
+ * - Vincula MonacoBinding exclusivamente al Y.Text del archivo activo y lo destruye limpiamente al cambiar de pestaña.
+ */
 export const useYjsMonaco = ({
   sessionId,
   activeFile,
@@ -30,12 +43,18 @@ export const useYjsMonaco = ({
   const ydocRef = useRef<Y.Doc | null>(null);
   const providerRef = useRef<WebsocketProvider | null>(null);
   const bindingRef = useRef<MonacoBinding | null>(null);
+  const userNameRef = useRef<string | undefined>(userName);
+  userNameRef.current = userName;
 
-  // 1. Inicializar Y.Doc compartido y WebsocketProvider por sesión en /yjs-ws
+  // 1. Inicializar Y.Doc limpio y WebsocketProvider por sesión en /yjs-ws
   useEffect(() => {
     if (!sessionId) {
       return;
     }
+
+    // Limpiar cualquier Y.Doc previo de esta sesión para evitar acumulación en React 19 StrictMode o re-entradas
+    destroySessionYDoc(sessionId);
+    dispatch(resetEditorFiles());
 
     const ydoc = getOrCreateSessionYDoc(sessionId);
     ydocRef.current = ydoc;
@@ -57,17 +76,36 @@ export const useYjsMonaco = ({
     providerRef.current = provider;
 
     provider.awareness.setLocalStateField('user', {
-      name: userName || 'Colaborador',
+      name: userNameRef.current || 'Colaborador',
       color: '#3b82f6',
     });
 
-    provider.on('status', (event: { status: string }) => {
+    const handleStatus = (event: { status: string }) => {
       const isConnected = event.status === 'connected';
       setYjsSynced(isConnected);
       if (isConnected) {
         const elapsed = Math.max(5, Math.min(180, Math.round(performance.now() - startTime)));
         dispatch(setSyncLatencyMs(elapsed));
       }
+    };
+
+    provider.on('status', handleStatus);
+
+    // Sincronizar de forma unidireccional (Y.Text -> Redux) únicamente para lectura de Preview y Asistente IA,
+    // sin pasar nunca value={...} ni onChange al componente MonacoEditor
+    const observers = FILE_entries.map(([fileName, yKey]) => {
+      const ytext = ydoc.getText(yKey);
+      const syncToRedux = () => {
+        dispatch(
+          updateFileContent({
+            fileName,
+            content: ytext.toString(),
+          })
+        );
+      };
+      ytext.observe(syncToRedux);
+      syncToRedux();
+      return { ytext, syncToRedux };
     });
 
     const handleForceDisconnect = (event: Event) => {
@@ -90,37 +128,38 @@ export const useYjsMonaco = ({
 
     window.addEventListener('yjs:force-disconnect', handleForceDisconnect);
 
-    const fileNames: EditorFileName[] = ['index.html', 'styles.css', 'script.js'];
-    const observers = fileNames.map((fileName) => {
-      const ytext = ydoc.getText(fileName);
-      const handler = () => {
-        dispatch(
-          updateFileContent({
-            fileName,
-            content: ytext.toString(),
-          })
-        );
-      };
-      ytext.observe(handler);
-      return { ytext, handler };
-    });
-
     return () => {
       window.removeEventListener('yjs:force-disconnect', handleForceDisconnect);
-      observers.forEach(({ ytext, handler }) => ytext.unobserve(handler));
+      observers.forEach(({ ytext, syncToRedux }) => ytext.unobserve(syncToRedux));
       if (bindingRef.current) {
         bindingRef.current.destroy();
         bindingRef.current = null;
       }
-      provider.destroy();
+      try {
+        provider.off('status', handleStatus);
+        provider.disconnect();
+        provider.destroy();
+      } catch {
+        // ignore
+      }
       destroySessionYDoc(sessionId);
       providerRef.current = null;
       ydocRef.current = null;
       setYjsSynced(false);
     };
-  }, [sessionId, userId, userName, dispatch]);
+  }, [sessionId, userId, dispatch]);
 
-  // 2. Vincular el modelo activo de Monaco con Y.Text usando MonacoBinding (y-monaco)
+  // Actualizar el nombre de usuario en awareness sin recrear el WebsocketProvider
+  useEffect(() => {
+    if (providerRef.current && userName) {
+      providerRef.current.awareness.setLocalStateField('user', {
+        name: userName,
+        color: '#3b82f6',
+      });
+    }
+  }, [userName]);
+
+  // 2. Vincular el modelo activo de Monaco exclusivamente con el Y.Text correspondiente ('html' | 'css' | 'javascript')
   useEffect(() => {
     if (!editorInstance || !ydocRef.current || !providerRef.current) {
       return;
@@ -139,7 +178,9 @@ export const useYjsMonaco = ({
       bindingRef.current = null;
     }
 
-    const ytext = ydocRef.current.getText(activeFile);
+    const yTextKey = FILE_TO_YTEXT_KEY[activeFile];
+    const ytext = ydocRef.current.getText(yTextKey);
+
     const binding = new MonacoBinding(
       ytext,
       model as never,
@@ -149,12 +190,12 @@ export const useYjsMonaco = ({
     bindingRef.current = binding;
 
     return () => {
-      if (bindingRef.current) {
-        bindingRef.current.destroy();
+      binding.destroy();
+      if (bindingRef.current === binding) {
         bindingRef.current = null;
       }
     };
-  }, [editorInstance, activeFile, yjsSynced]);
+  }, [editorInstance, activeFile, sessionId]);
 
   return { yjsSynced };
 };

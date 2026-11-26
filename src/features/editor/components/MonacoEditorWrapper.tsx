@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import Editor, { type BeforeMount, type OnMount } from '@monaco-editor/react';
 import { Box, CircularProgress, Typography } from '@mui/material';
-import { useAppDispatch, useAppSelector } from '../../../core/hooks/redux_hooks';
-import { updateFileContent } from '../store/editorSlice';
+import { useAppSelector } from '../../../core/hooks/redux_hooks';
 import { useYjsMonaco } from '../hooks/useYjsMonaco';
 
 let emmetDisposerRegistered = false;
@@ -26,12 +25,16 @@ interface MonacoEditorWrapperProps {
   userName?: string;
 }
 
+/**
+ * Wrapper del editor Monaco sincronizado exclusivamente mediante y-monaco (MonacoBinding):
+ * - NO pasa value={...} ni onChange para evitar bucles de retroalimentación y duplicación de código con Y.Text.
+ * - keepCurrentModel={false} garantiza un modelo limpio en cada cambio de pestaña antes de que MonacoBinding tome control.
+ */
 export const MonacoEditorWrapper: React.FC<MonacoEditorWrapperProps> = ({
   sessionId,
   userId,
   userName,
 }) => {
-  const dispatch = useAppDispatch();
   const { activeFile, files, theme, fontSize } = useAppSelector((state) => state.editor);
   const currentFile = files[activeFile];
   const [editorInstance, setEditorInstance] = useState<Parameters<OnMount>[0] | null>(null);
@@ -183,26 +186,18 @@ export const MonacoEditorWrapper: React.FC<MonacoEditorWrapperProps> = ({
     editor.focus();
   };
 
-  const handleCodeChange = (value: string | undefined) => {
-    dispatch(
-      updateFileContent({
-        fileName: activeFile,
-        content: value ?? '',
-      })
-    );
-  };
-
   return (
     <Box sx={{ width: '100%', height: 480, position: 'relative', bgcolor: '#1e1e1e' }}>
       <Editor
         height="100%"
-        path={currentFile.name}
+        path={sessionId ? `${sessionId}/${currentFile.yTextKey}` : currentFile.yTextKey}
+        defaultLanguage={currentFile.language}
         language={currentFile.language}
-        value={currentFile.content}
+        defaultValue=""
+        keepCurrentModel={false}
         theme={theme}
         beforeMount={handleBeforeMount}
         onMount={handleEditorMount}
-        onChange={handleCodeChange}
         loading={
           <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5, p: 4 }}>
             <CircularProgress size={32} />
