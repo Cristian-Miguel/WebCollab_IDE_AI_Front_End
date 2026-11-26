@@ -8,18 +8,30 @@ import {
   Box,
   Chip,
   Typography,
+  Button,
+  CircularProgress,
 } from '@mui/material';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import WorkspacePremiumRoundedIcon from '@mui/icons-material/WorkspacePremiumRounded';
+import PersonRemoveRoundedIcon from '@mui/icons-material/PersonRemoveRounded';
 import type { PresenceParticipant } from '../types/presence_types';
 
 interface UserBadgeProps {
   participant: PresenceParticipant;
+  isOnline: boolean;
+  canKick?: boolean;
+  isKicking?: boolean;
+  onKick?: (participant: PresenceParticipant) => void;
 }
 
-export const UserBadge: React.FC<UserBadgeProps> = ({ participant }) => {
+export const UserBadge: React.FC<UserBadgeProps> = ({
+  participant,
+  isOnline,
+  canKick = false,
+  isKicking = false,
+  onKick,
+}) => {
   const isOwner = participant.rol === 'PROPIETARIO';
-  const isOnline = Boolean(participant.activo);
   const displayName =
     participant.usuario?.fullName ||
     participant.usuario?.email ||
@@ -30,7 +42,7 @@ export const UserBadge: React.FC<UserBadgeProps> = ({ participant }) => {
       sx={{
         px: 1.5,
         py: 1,
-         mb: 0.75,
+        mb: 0.75,
         borderRadius: 2,
         bgcolor: isOnline ? 'action.hover' : 'transparent',
         opacity: isOnline ? 1 : 0.65,
@@ -38,6 +50,7 @@ export const UserBadge: React.FC<UserBadgeProps> = ({ participant }) => {
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 1,
+        flexWrap: 'wrap',
       }}
     >
       <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0, flex: 1 }}>
@@ -97,13 +110,43 @@ export const UserBadge: React.FC<UserBadgeProps> = ({ participant }) => {
         />
       </Box>
 
-      <Chip
-        size="small"
-        label={isOnline ? 'Online' : 'Offline'}
-        color={isOnline ? 'success' : 'default'}
-        variant={isOnline ? 'filled' : 'outlined'}
-        sx={{ fontWeight: 600, height: 24 }}
-      />
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Chip
+          size="small"
+          label={isOnline ? 'Online' : 'Offline'}
+          color={isOnline ? 'success' : 'default'}
+          variant={isOnline ? 'filled' : 'outlined'}
+          sx={{ fontWeight: 600, height: 24 }}
+        />
+
+        {canKick && !isOwner && onKick && (
+          <Button
+            size="small"
+            color="error"
+            variant="outlined"
+            disabled={isKicking}
+            startIcon={
+              isKicking ? (
+                <CircularProgress size={14} color="error" />
+              ) : (
+                <PersonRemoveRoundedIcon fontSize="small" />
+              )
+            }
+            onClick={() => onKick(participant)}
+            sx={{
+              textTransform: 'none',
+              fontWeight: 600,
+              fontSize: '0.75rem',
+              py: 0.25,
+              px: 1,
+              borderRadius: 1.5,
+              minWidth: 'auto',
+            }}
+          >
+            Expulsar
+          </Button>
+        )}
+      </Box>
     </ListItem>
   );
 };

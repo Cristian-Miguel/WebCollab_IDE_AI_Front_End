@@ -70,6 +70,26 @@ export const useYjsMonaco = ({
       }
     });
 
+    const handleForceDisconnect = (event: Event) => {
+      const customEvent = event as CustomEvent<{ sessionId?: string }>;
+      if (!customEvent.detail?.sessionId || customEvent.detail.sessionId === sessionId) {
+        try {
+          if (bindingRef.current) {
+            bindingRef.current.destroy();
+            bindingRef.current = null;
+          }
+          provider.disconnect();
+          provider.destroy();
+          destroySessionYDoc(sessionId);
+          setYjsSynced(false);
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    window.addEventListener('yjs:force-disconnect', handleForceDisconnect);
+
     const fileNames: EditorFileName[] = ['index.html', 'styles.css', 'script.js'];
     const observers = fileNames.map((fileName) => {
       const ytext = ydoc.getText(fileName);
@@ -86,6 +106,7 @@ export const useYjsMonaco = ({
     });
 
     return () => {
+      window.removeEventListener('yjs:force-disconnect', handleForceDisconnect);
       observers.forEach(({ ytext, handler }) => ytext.unobserve(handler));
       if (bindingRef.current) {
         bindingRef.current.destroy();
