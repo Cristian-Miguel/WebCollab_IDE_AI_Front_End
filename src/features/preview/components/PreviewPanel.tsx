@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import * as Y from 'yjs';
 import { Paper, Box, Typography, IconButton, Chip, Tooltip } from '@mui/material';
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
@@ -9,6 +9,8 @@ import { SandboxIframe } from './SandboxIframe';
 import { buildPreviewDocument } from '../utils/buildPreviewDocument';
 import { getOrCreateSessionYDoc, subscribeToSessionYDoc } from '../utils/yjsDocRegistry';
 
+export const PREVIEW_SRCDOC_DEBOUNCE_MS = 300;
+
 interface PreviewPanelProps {
   sessionId?: string;
   yDoc?: Y.Doc | null;
@@ -16,11 +18,14 @@ interface PreviewPanelProps {
 
 /**
  * Panel de Vista Previa (Sandbox Preview - HU-15) que escucha cambios en el Yjs Document
- * e inyecta dinámicamente el código consolidado (HTML + CSS + JS) en el srcDoc del SandboxIframe.
+ * e inyecta dinámicamente el código consolidado (HTML + CSS + JS) en el srcDoc del SandboxIframe
+ * con un debounce de 300 ms para evitar recargas intermedias del iframe durante la sincronización CRDT.
  */
 export const PreviewPanel: React.FC<PreviewPanelProps> = ({ sessionId, yDoc: externalYDoc }) => {
   const files = useAppSelector((state) => state.editor.files);
   const [refreshKey, setRefreshKey] = useState(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const [srcDoc, setSrcDoc] = useState<string>(() =>
     buildPreviewDocument({
       html: files['index.html'].content,
@@ -29,24 +34,51 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({ sessionId, yDoc: ext
     })
   );
 
-  const computeFromYDocOrStore = useCallback(
-    (doc?: Y.Doc | null) => {
-      const yHtml = doc?.getText('index.html').toString() || '';
-      const yCss = doc?.getText('styles.css').toString() || '';
-      const yJs = doc?.getText('script.js').toString() || '';
+  const computeConsolidatedDocument = useCallback(
+    (doc?: Y.Doc | null): string => {
+      const yHtml = doc?.getText('html').toString() || '';
+      const yCss = doc?.getText('css').toString() || '';
+      const yJs = doc?.getText('javascript').toString() || '';
 
-      const consolidated = buildPreviewDocument({
+      return buildPreviewDocument({
         html: yHtml.length > 0 ? yHtml : files['index.html'].content,
         css: yCss.length > 0 ? yCss : files['styles.css'].content,
         javascript: yJs.length > 0 ? yJs : files['script.js'].content,
       });
-
-      setSrcDoc(consolidated);
     },
     [files]
   );
 
-  // 1. Escuchar cambios directamente sobre el Yjs Document (Y.Doc update + Y.Text observe)
+  const scheduleDebouncedSrcDocUpdate = useCallback(
+    (doc?: Y.Doc | null, immediate = false) => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+
+      if (immediate) {
+        setSrcDoc(computeConsolidatedDocument(doc));
+        return;
+      }
+
+      debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
+        setSrcDoc(computeConsolidatedDocument(doc));
+      }, PREVIEW_SRCDOC_DEBOUNCE_MS);
+    },
+    [computeConsolidatedDocument]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // 1. Escuchar cambios directamente sobre el Yjs Document (Y.Doc update + Y.Text observe) con debounce de 300ms
   useEffect(() => {
     let activeDoc: Y.Doc | null =
       externalYDoc ?? (sessionId ? getOrCreateSessionYDoc(sessionId) : null);
@@ -59,19 +91,19 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({ sessionId, yDoc: ext
       }
 
       const handleUpdate = () => {
-        computeFromYDocOrStore(doc);
+        scheduleDebouncedSrcDocUpdate(doc, false);
       };
 
-      const htmlText = doc.getText('index.html');
-      const cssText = doc.getText('styles.css');
-      const jsText = doc.getText('script.js');
+      const htmlText = doc.getText('html');
+      const cssText = doc.getText('css');
+      const jsText = doc.getText('javascript');
 
       doc.on('update', handleUpdate);
       htmlText.observe(handleUpdate);
       cssText.observe(handleUpdate);
       jsText.observe(handleUpdate);
 
-      computeFromYDocOrStore(doc);
+      scheduleDebouncedSrcDocUpdate(doc, false);
 
       cleanupDocListeners = () => {
         doc.off('update', handleUpdate);
@@ -96,24 +128,24 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({ sessionId, yDoc: ext
       unsubscribeRegistry?.();
       cleanupDocListeners?.();
     };
-  }, [sessionId, externalYDoc, computeFromYDocOrStore]);
+  }, [sessionId, externalYDoc, scheduleDebouncedSrcDocUpdate]);
 
-  // 2. Sincronizar también cuando el usuario edita localmente en las pestañas del store
+  // 2. Sincronizar con debounce de 300 ms cuando cambian los archivos en el store
   useEffect(() => {
     const doc = externalYDoc ?? (sessionId ? getOrCreateSessionYDoc(sessionId) : null);
-    computeFromYDocOrStore(doc);
+    scheduleDebouncedSrcDocUpdate(doc, false);
   }, [
     files['index.html'].content,
     files['styles.css'].content,
     files['script.js'].content,
     sessionId,
     externalYDoc,
-    computeFromYDocOrStore,
+    scheduleDebouncedSrcDocUpdate,
   ]);
 
   const handleManualRefresh = () => {
     const doc = externalYDoc ?? (sessionId ? getOrCreateSessionYDoc(sessionId) : null);
-    computeFromYDocOrStore(doc);
+    scheduleDebouncedSrcDocUpdate(doc, true);
     setRefreshKey((prev) => prev + 1);
   };
 
