@@ -3,6 +3,7 @@ import { Box, Typography, Button, Paper, Grid, Chip } from '@mui/material';
 import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import CompareArrowsRoundedIcon from '@mui/icons-material/CompareArrowsRounded';
+import { sanitizeAICodeBlock } from '../../editor/hooks/useYjsMonaco';
 
 interface SuggestionDiffProps {
   originalCode: string;
@@ -23,6 +24,8 @@ export const SuggestionDiff: React.FC<SuggestionDiffProps> = ({
   onApply,
   onDismiss,
 }) => {
+  const cleanSuggestedCode = sanitizeAICodeBlock(suggestedCode);
+
   return (
     <Paper
       variant="outlined"
@@ -35,7 +38,15 @@ export const SuggestionDiff: React.FC<SuggestionDiffProps> = ({
         gap: 1.5,
       }}
     >
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 1,
+        }}
+      >
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <CompareArrowsRoundedIcon color="primary" fontSize="small" />
           <Typography variant="subtitle2" fontWeight={700}>
@@ -60,7 +71,7 @@ export const SuggestionDiff: React.FC<SuggestionDiffProps> = ({
             variant="contained"
             color="success"
             startIcon={<CheckCircleRoundedIcon />}
-            onClick={() => onApply(suggestedCode)}
+            onClick={() => onApply(cleanSuggestedCode)}
             sx={{ textTransform: 'none', fontWeight: 700 }}
           >
             Aplicar al Editor
@@ -70,7 +81,12 @@ export const SuggestionDiff: React.FC<SuggestionDiffProps> = ({
 
       <Grid container spacing={1.5}>
         <Grid size={{ xs: 12, md: 6 }}>
-          <Typography variant="caption" color="text.secondary" fontWeight={600} sx={{ display: 'block', mb: 0.5 }}>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            fontWeight={600}
+            sx={{ display: 'block', mb: 0.5 }}
+          >
             Código Actual
           </Typography>
           <Box
@@ -94,7 +110,12 @@ export const SuggestionDiff: React.FC<SuggestionDiffProps> = ({
         </Grid>
 
         <Grid size={{ xs: 12, md: 6 }}>
-          <Typography variant="caption" color="success.main" fontWeight={700} sx={{ display: 'block', mb: 0.5 }}>
+          <Typography
+            variant="caption"
+            color="success.main"
+            fontWeight={700}
+            sx={{ display: 'block', mb: 0.5 }}
+          >
             Sugerencia IA Propuesta
           </Typography>
           <Box
@@ -113,7 +134,7 @@ export const SuggestionDiff: React.FC<SuggestionDiffProps> = ({
               wordBreak: 'break-word',
             }}
           >
-            {suggestedCode}
+            {cleanSuggestedCode}
           </Box>
         </Grid>
       </Grid>

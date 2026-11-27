@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Paper, Box, Typography, Chip, Divider, List, Alert, Button, CircularProgress } from '@mui/material';
+import { Paper, Box, Typography, Chip, Divider, List, Alert } from '@mui/material';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
-import ExitToAppRoundedIcon from '@mui/icons-material/ExitToAppRounded';
 import { useAppDispatch, useAppSelector } from '../../../core/hooks/redux_hooks';
 import { useAuth } from '../../auth/hook/use_auth';
 import { closeAllActiveConnections } from '../../../core/config/socket';
@@ -42,6 +41,7 @@ export const PresenceSidebar: React.FC<PresenceSidebarProps> = ({ participants: 
   const [kickFeedback, setKickFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const currentUserId = user?.uuid || user?.sub || '';
+  const currentUserEmail = user?.email?.toLowerCase().trim() || '';
 
   const list =
     onlineUsers.length > 0
@@ -50,9 +50,22 @@ export const PresenceSidebar: React.FC<PresenceSidebarProps> = ({ participants: 
       ? propParticipants
       : dashboardParticipants;
 
+  const isParticipantCurrentUser = (p: PresenceParticipant): boolean => {
+    if (currentUserId && p.usuarioId === currentUserId) {
+      return true;
+    }
+    if (currentUserEmail && p.usuario?.email?.toLowerCase().trim() === currentUserEmail) {
+      return true;
+    }
+    return false;
+  };
+
   const ownerEntry = list.find((p) => p.rol === 'PROPIETARIO');
   const sessionOwnerId = currentSession?.propietarioId || ownerEntry?.usuarioId || '';
-  const isCurrentUserOwner = Boolean(currentUserId && sessionOwnerId && currentUserId === sessionOwnerId);
+  const isCurrentUserOwner = Boolean(
+    (currentUserId && sessionOwnerId && currentUserId === sessionOwnerId) ||
+      (ownerEntry && isParticipantCurrentUser(ownerEntry))
+  );
   const activeSessionId = currentSession?.id || list[0]?.sesionId || '';
 
   const liveOnlineSet = new Set<string>(onlineUserIds);
@@ -125,16 +138,17 @@ export const PresenceSidebar: React.FC<PresenceSidebarProps> = ({ participants: 
    * llamando a DELETE /api/v1/sessions/:id/participants/<miUserId>,
    * destruyendo WebsocketProvider + Socket.IO, limpiando la sesión de Redux y redirigiendo a /dashboard.
    */
-  const handleLeaveSessionSelf = async () => {
-    if (!activeSessionId || !currentUserId || isCurrentUserOwner) {
+  const handleLeaveSessionSelf = async (participant?: PresenceParticipant) => {
+    const selfUserId = participant?.usuarioId || currentUserId;
+    if (!activeSessionId || !selfUserId || isCurrentUserOwner) {
       return;
     }
 
-    setKickingUserId(currentUserId);
+    setKickingUserId(selfUserId);
     setKickFeedback(null);
 
     try {
-      await dashboardService.removeParticipant(activeSessionId, currentUserId);
+      await dashboardService.removeParticipant(activeSessionId, selfUserId);
     } catch (error: unknown) {
       const err = error as { response?: { status?: number; data?: { message?: string } }; message?: string };
       // Si no es un 404 (ya removido), mostrar error y abortar
@@ -215,34 +229,6 @@ export const PresenceSidebar: React.FC<PresenceSidebarProps> = ({ participants: 
         </Typography>
       </Box>
 
-      {!isCurrentUserOwner && Boolean(currentUserId && activeSessionId) && (
-        <Box sx={{ mb: 1.5 }}>
-          <Button
-            fullWidth
-            size="small"
-            color="warning"
-            variant="outlined"
-            disabled={kickingUserId === currentUserId}
-            startIcon={
-              kickingUserId === currentUserId ? (
-                <CircularProgress size={14} color="warning" />
-              ) : (
-                <ExitToAppRoundedIcon fontSize="small" />
-              )
-            }
-            onClick={() => void handleLeaveSessionSelf()}
-            sx={{
-              textTransform: 'none',
-              fontWeight: 600,
-              borderRadius: 2,
-              py: 0.75,
-            }}
-          >
-            Salir de la sesión
-          </Button>
-        </Box>
-      )}
-
       {connectionError && (
         <Alert severity="warning" sx={{ mb: 1.5, py: 0.5 }}>
           {connectionError}
@@ -264,14 +250,15 @@ export const PresenceSidebar: React.FC<PresenceSidebarProps> = ({ participants: 
       <List dense disablePadding sx={{ flex: 1 }}>
         {sortedParticipants.map((participant) => {
           const isOnline = computeIsParticipantOnline(participant);
+          const isSelf = isParticipantCurrentUser(participant);
           const canKick =
             isCurrentUserOwner &&
             participant.rol !== 'PROPIETARIO' &&
-            participant.usuarioId !== currentUserId;
+            !isSelf;
           const canLeave =
             !isCurrentUserOwner &&
             participant.rol !== 'PROPIETARIO' &&
-            participant.usuarioId === currentUserId;
+            isSelf;
 
           return (
             <UserBadge
@@ -282,7 +269,7 @@ export const PresenceSidebar: React.FC<PresenceSidebarProps> = ({ participants: 
               canLeave={canLeave}
               isKicking={kickingUserId === participant.usuarioId}
               onKick={handleKickParticipant}
-              onLeave={() => void handleLeaveSessionSelf()}
+              onLeave={(targetParticipant) => void handleLeaveSessionSelf(targetParticipant)}
             />
           );
         })}

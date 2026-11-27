@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
 import { MonacoBinding } from 'y-monaco';
@@ -18,11 +18,100 @@ interface UseYjsMonacoOptions {
   userName?: string;
 }
 
-const FILE_entries: Array<[EditorFileName, 'html' | 'css' | 'javascript']> = [
+interface MonacoModelLike {
+  uri?: { path?: string };
+  getValue?: () => string;
+  setValue?: (value: string) => void;
+}
+
+interface MonacoEditorLike {
+  getModel?: () => MonacoModelLike | null;
+  onDidChangeModel?: (listener: () => void) => { dispose: () => void };
+}
+
+const FILE_ENTRIES: Array<[EditorFileName, 'html' | 'css' | 'javascript']> = [
   ['index.html', 'html'],
   ['styles.css', 'css'],
   ['script.js', 'javascript'],
 ];
+
+/**
+ * Referencia activa registrada por la instancia montada de useYjsMonaco
+ * para permitir que el panel de IA invoque `applyCodeToActiveFile(newCode)`
+ * directamente sobre la instancia activa de Y.Doc, Y.Text y Monaco.
+ */
+let activeApplyCodeHandler: ((newCode: string) => string) | null = null;
+
+/**
+ * Limpia posibles bloques markdown que devuelva el modelo de IA
+ * (elimina fences como ```html, ```css, ```javascript, ```js y ``` al inicio y final).
+ */
+export const sanitizeAICodeBlock = (rawCode: string): string => {
+  if (!rawCode) {
+    return '';
+  }
+
+  let cleaned = rawCode.trim();
+
+  // 1. Si todo el texto viene envuelto en un bloque ```lang ... ```
+  const fencedBlockRegex =
+    /^```(?:html|css|javascript|js|ts|typescript|[a-zA-Z0-9_-]*)?\s*\r?\n?([\s\S]*?)\r?\n?```$/i;
+  const fullMatch = cleaned.match(fencedBlockRegex);
+  if (fullMatch && typeof fullMatch[1] === 'string') {
+    return fullMatch[1].trim();
+  }
+
+  // 2. Si el modelo incluyó texto antes/después de un bloque ```lang ... ```
+  const embeddedFenceRegex =
+    /```(?:html|css|javascript|js|ts|typescript|[a-zA-Z0-9_-]*)?\s*\r?\n([\s\S]*?)\r?\n?```/i;
+  const embeddedMatch = cleaned.match(embeddedFenceRegex);
+  if (embeddedMatch && typeof embeddedMatch[1] === 'string') {
+    return embeddedMatch[1].trim();
+  }
+
+  // 3. Fallback: eliminar fences iniciales y finales sueltos
+  cleaned = cleaned
+    .replace(/^```(?:html|css|javascript|js|ts|typescript|[a-zA-Z0-9_-]*)?\s*\r?\n?/i, '')
+    .replace(/\r?\n?```\s*$/i, '')
+    .trim();
+
+  return cleaned;
+};
+
+/**
+ * Función `applyCodeToActiveFile(newCode: string)` que opera directamente sobre la instancia
+ * activa de Y.Doc y el Y.Text del archivo seleccionado ('html', 'css' o 'javascript')
+ * dentro de una transacción CRDT atómica.
+ */
+export const applyCodeToActiveFile = (
+  newCode: string,
+  fallbackSessionId?: string,
+  fallbackActiveFile: EditorFileName = 'index.html'
+): string => {
+  if (activeApplyCodeHandler) {
+    return activeApplyCodeHandler(newCode);
+  }
+
+  const cleanCode = sanitizeAICodeBlock(newCode);
+  const yTextKey = FILE_TO_YTEXT_KEY[fallbackActiveFile] || 'html';
+
+  if (fallbackSessionId) {
+    const ydoc = getOrCreateSessionYDoc(fallbackSessionId);
+    const yText = ydoc.getText(yTextKey);
+    ydoc.transact(() => {
+      yText.delete(0, yText.length);
+      yText.insert(0, cleanCode);
+    });
+  }
+
+  return cleanCode;
+};
+
+export const applyCodeToSessionActiveFile = (
+  sessionId: string | undefined,
+  activeFile: EditorFileName,
+  newCode: string
+): string => applyCodeToActiveFile(newCode, sessionId, activeFile);
 
 /**
  * Hook que administra la conexión Yjs (WebsocketProvider) y el enlace exclusivo de y-monaco (MonacoBinding):
@@ -30,6 +119,7 @@ const FILE_entries: Array<[EditorFileName, 'html' | 'css' | 'javascript']> = [
  * - Compatible con React 19 StrictMode: destruye un Y.Doc previo antes de crear un nuevo WebsocketProvider
  *   para evitar duplicación al reconectar o desmontar/montar en desarrollo.
  * - Vincula MonacoBinding exclusivamente al Y.Text del archivo activo y lo destruye limpiamente al cambiar de pestaña.
+ * - Expone `applyCodeToActiveFile(newCode: string)` para reemplazar de forma atómica el Y.Text activo.
  */
 export const useYjsMonaco = ({
   sessionId,
@@ -43,8 +133,61 @@ export const useYjsMonaco = ({
   const ydocRef = useRef<Y.Doc | null>(null);
   const providerRef = useRef<WebsocketProvider | null>(null);
   const bindingRef = useRef<MonacoBinding | null>(null);
+  const editorInstanceRef = useRef<unknown | null>(editorInstance);
+  editorInstanceRef.current = editorInstance;
+
   const userNameRef = useRef<string | undefined>(userName);
   userNameRef.current = userName;
+
+  const handleApplyCodeToActiveFile = useCallback(
+    (newCode: string): string => {
+      const cleanCode = sanitizeAICodeBlock(newCode);
+      const yTextKey = FILE_TO_YTEXT_KEY[activeFile] || 'html';
+      const ydoc =
+        ydocRef.current ?? (sessionId ? getOrCreateSessionYDoc(sessionId) : null);
+
+      if (ydoc) {
+        const yText = ydoc.getText(yTextKey);
+        ydoc.transact(() => {
+          yText.delete(0, yText.length);
+          yText.insert(0, cleanCode);
+        });
+      }
+
+      // Si MonacoBinding aún no estaba adjunto al modelo activo, asegurar actualización inmediata en Monaco
+      const editor = editorInstanceRef.current as MonacoEditorLike | null;
+      const model = editor?.getModel?.();
+      if (
+        !bindingRef.current &&
+        model &&
+        typeof model.getValue === 'function' &&
+        typeof model.setValue === 'function' &&
+        model.getValue() !== cleanCode
+      ) {
+        model.setValue(cleanCode);
+      }
+
+      dispatch(
+        updateFileContent({
+          fileName: activeFile,
+          content: cleanCode,
+        })
+      );
+
+      return cleanCode;
+    },
+    [activeFile, sessionId, dispatch]
+  );
+
+  // Registrar el handler activo para que AIAssistantPanel pueda invocarlo directamente
+  useEffect(() => {
+    activeApplyCodeHandler = handleApplyCodeToActiveFile;
+    return () => {
+      if (activeApplyCodeHandler === handleApplyCodeToActiveFile) {
+        activeApplyCodeHandler = null;
+      }
+    };
+  }, [handleApplyCodeToActiveFile]);
 
   // 1. Inicializar Y.Doc limpio y WebsocketProvider por sesión en /yjs-ws
   useEffect(() => {
@@ -93,7 +236,7 @@ export const useYjsMonaco = ({
 
     // Sincronizar de forma unidireccional (Y.Text -> Redux) únicamente para lectura de Preview y Asistente IA,
     // sin pasar nunca value={...} ni onChange al componente MonacoEditor
-    const observers = FILE_entries.map(([fileName, yKey]) => {
+    const observers = FILE_ENTRIES.map(([fileName, yKey]) => {
       const ytext = ydoc.getText(yKey);
       const syncToRedux = () => {
         dispatch(
@@ -167,39 +310,56 @@ export const useYjsMonaco = ({
       return;
     }
 
-    const editor = editorInstance as {
-      getModel?: () => unknown;
+    const editor = editorInstance as MonacoEditorLike;
+    const yTextKey = FILE_TO_YTEXT_KEY[activeFile] || 'html';
+
+    const bindActiveModel = () => {
+      if (!ydocRef.current || !providerRef.current) {
+        return;
+      }
+
+      const model = editor.getModel?.();
+      if (!model) {
+        return;
+      }
+
+      // Si el modelo tiene URI con path, verificar que corresponda al archivo activo antes de enlazar
+      const modelPath = model.uri?.path;
+      if (modelPath && !modelPath.endsWith(`/${yTextKey}`) && modelPath !== yTextKey) {
+        return;
+      }
+
+      if (bindingRef.current) {
+        bindingRef.current.destroy();
+        bindingRef.current = null;
+      }
+
+      const ytext = ydocRef.current.getText(yTextKey);
+      const binding = new MonacoBinding(
+        ytext,
+        model as never,
+        new Set([editorInstance as never]),
+        providerRef.current.awareness
+      );
+      bindingRef.current = binding;
     };
-    const model = editor.getModel?.();
-    if (!model) {
-      return;
-    }
 
-    if (bindingRef.current) {
-      bindingRef.current.destroy();
-      bindingRef.current = null;
-    }
+    bindActiveModel();
 
-    const yTextKey = FILE_TO_YTEXT_KEY[activeFile];
-    const ytext = ydocRef.current.getText(yTextKey);
-
-    const binding = new MonacoBinding(
-      ytext,
-      model as never,
-      new Set([editorInstance as never]),
-      providerRef.current.awareness
-    );
-    bindingRef.current = binding;
+    const modelChangeDisposable = editor.onDidChangeModel?.(() => {
+      bindActiveModel();
+    });
 
     return () => {
-      binding.destroy();
-      if (bindingRef.current === binding) {
+      modelChangeDisposable?.dispose?.();
+      if (bindingRef.current) {
+        bindingRef.current.destroy();
         bindingRef.current = null;
       }
     };
   }, [editorInstance, activeFile, sessionId]);
 
-  return { yjsSynced };
+  return { yjsSynced, applyCodeToActiveFile: handleApplyCodeToActiveFile };
 };
 
 export default useYjsMonaco;

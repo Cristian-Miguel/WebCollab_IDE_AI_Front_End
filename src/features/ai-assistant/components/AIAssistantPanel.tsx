@@ -10,6 +10,7 @@ import {
   CircularProgress,
   Chip,
   LinearProgress,
+  Snackbar,
 } from '@mui/material';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import { useAppDispatch, useAppSelector } from '../../../core/hooks/redux_hooks';
@@ -21,12 +22,16 @@ import {
   AI_RATE_LIMIT_ALERT_MESSAGE,
 } from '../store/aiSlice';
 import { updateFileContent } from '../../editor/store/editorSlice';
-import { getOrCreateSessionYDoc } from '../../preview/utils/yjsDocRegistry';
+import {
+  applyCodeToActiveFile,
+  sanitizeAICodeBlock,
+} from '../../editor/hooks/useYjsMonaco';
 import { SuggestionDiff } from './SuggestionDiff';
 import type { EditorLanguage } from '../../editor/types/editor_types';
 
 interface AIAssistantPanelProps {
   sessionId?: string;
+  onApplyCode?: (newCode: string) => string | void;
 }
 
 const normalizeEditorLanguage = (lang?: string): EditorLanguage => {
@@ -39,17 +44,23 @@ const normalizeEditorLanguage = (lang?: string): EditorLanguage => {
 /**
  * Panel de Asistencia mediante Inteligencia Artificial (HU-16 y HU-27).
  * Envía exactamente los campos exigidos por ai.validator.ts (contextoCodigo, lenguaje, promptUsuario),
- * muestra indicador de carga mientras responde qwen2.5-coder:7b y renderiza el texto/código devuelto.
+ * muestra indicador de carga mientras responde qwen2.5-coder:7b y aplica el código sugerido
+ * directamente sobre la instancia activa de Y.Doc y Y.Text ('html', 'css' o 'javascript').
  */
-export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ sessionId }) => {
+export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({
+  sessionId,
+  onApplyCode,
+}) => {
   const dispatch = useAppDispatch();
   const { activeFile, files } = useAppSelector((state) => state.editor);
+  const currentSessionId = useAppSelector((state) => state.dashboard.currentSession?.id);
   const { currentSuggestion, loading, error, isRateLimited } = useAppSelector(
     (state) => state.aiAssistant
   );
   const [promptUsuario, setPromptUsuario] = useState('');
   const [appliedSuccess, setAppliedSuccess] = useState(false);
 
+  const effectiveSessionId = sessionId || currentSessionId;
   const currentFile = files[activeFile];
   const validLanguage = normalizeEditorLanguage(currentFile?.language);
 
@@ -79,37 +90,37 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ sessionId })
         contextoCodigo: safeContext,
         lenguaje: validLanguage,
         promptUsuario: safePrompt,
-        ...(sessionId ? { sesionId: sessionId } : {}),
+        ...(effectiveSessionId ? { sesionId: effectiveSessionId } : {}),
       })
     );
 
     if (requestAISuggestion.rejected.match(resultAction)) {
-      dispatch(
-        handleApiError(
-          resultAction.payload || AI_RATE_LIMIT_ALERT_MESSAGE
-        )
-      );
+      dispatch(handleApiError(resultAction.payload || AI_RATE_LIMIT_ALERT_MESSAGE));
     }
   };
 
   const handleApplyToEditor = (suggestedCode: string) => {
-    if (!suggestedCode) return;
+    const cleanCandidate = sanitizeAICodeBlock(suggestedCode);
+    if (!cleanCandidate) {
+      return;
+    }
+
+    const cleanCode = applyCodeToActiveFile(
+      cleanCandidate,
+      effectiveSessionId,
+      activeFile
+    );
+
+    if (onApplyCode) {
+      onApplyCode(cleanCode);
+    }
 
     dispatch(
       updateFileContent({
         fileName: activeFile,
-        content: suggestedCode,
+        content: cleanCode,
       })
     );
-
-    if (sessionId) {
-      const ydoc = getOrCreateSessionYDoc(sessionId);
-      const ytext = ydoc.getText(activeFile);
-      ydoc.transact(() => {
-        ytext.delete(0, ytext.length);
-        ytext.insert(0, suggestedCode);
-      });
-    }
 
     dispatch(clearAISuggestion());
     setAppliedSuccess(true);
@@ -130,7 +141,15 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ sessionId })
         gap: 2,
       }}
     >
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 1,
+        }}
+      >
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <AutoAwesomeRoundedIcon color="secondary" />
           <Typography variant="subtitle1" fontWeight={700}>
@@ -175,7 +194,13 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ sessionId })
             loading ? <CircularProgress size={18} color="inherit" /> : <AutoAwesomeRoundedIcon />
           }
           disabled={loading}
-          sx={{ borderRadius: 2, px: 2.5, textTransform: 'none', fontWeight: 700, whiteSpace: 'nowrap' }}
+          sx={{
+            borderRadius: 2,
+            px: 2.5,
+            textTransform: 'none',
+            fontWeight: 700,
+            whiteSpace: 'nowrap',
+          }}
         >
           {loading ? 'Generando con IA...' : 'Pedir Sugerencia IA'}
         </Button>
@@ -207,6 +232,22 @@ export const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ sessionId })
           ¡Sugerencia de IA aplicada exitosamente al editor ({currentFile.label})!
         </Alert>
       )}
+
+      <Snackbar
+        open={appliedSuccess}
+        autoHideDuration={3500}
+        onClose={() => setAppliedSuccess(false)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+      >
+        <Alert
+          onClose={() => setAppliedSuccess(false)}
+          severity="success"
+          variant="filled"
+          sx={{ width: '100%' }}
+        >
+          Código aplicado y sincronizado en {currentFile.label}
+        </Alert>
+      </Snackbar>
 
       {currentSuggestion && suggestedText && (
         <SuggestionDiff
