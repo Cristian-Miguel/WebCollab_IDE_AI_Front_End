@@ -23,11 +23,18 @@ import AddBoxRoundedIcon from '@mui/icons-material/AddBoxRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import LaunchRoundedIcon from '@mui/icons-material/LaunchRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import ExitToAppRoundedIcon from '@mui/icons-material/ExitToAppRounded';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import CalendarTodayRoundedIcon from '@mui/icons-material/CalendarTodayRounded';
 import { useAuth } from '../../../auth/hook/use_auth';
 import { useAppDispatch, useAppSelector } from '../../../../core/hooks/redux_hooks';
-import { fetchActiveSessions, deleteSession } from '../../store/dashboard_slice';
+import {
+  fetchActiveSessions,
+  fetchDashboardStats,
+  deleteSession,
+  removeSessionFromStore,
+} from '../../store/dashboard_slice';
+import { dashboardService } from '../../services/dashboard_service';
 import { CreateSessionModal } from '../components/create_session_modal';
 import type { SessionModel } from '../../types/session_types';
 
@@ -40,6 +47,7 @@ export const SessionsPage: React.FC = () => {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [sessionToDelete, setSessionToDelete] = useState<SessionModel | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [leavingSessionId, setLeavingSessionId] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const currentUserId = user?.uuid || user?.sub || '';
@@ -78,6 +86,7 @@ export const SessionsPage: React.FC = () => {
         });
         setSessionToDelete(null);
         void dispatch(fetchActiveSessions());
+        void dispatch(fetchDashboardStats());
       } else {
         setFeedbackMsg({
           type: 'error',
@@ -93,6 +102,31 @@ export const SessionsPage: React.FC = () => {
       setSessionToDelete(null);
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  const handleLeaveSession = async (session: SessionModel) => {
+    if (!currentUserId) return;
+    setLeavingSessionId(session.id);
+    setFeedbackMsg(null);
+
+    try {
+      await dashboardService.removeParticipant(session.id, currentUserId);
+      dispatch(removeSessionFromStore(session.id));
+      void dispatch(fetchActiveSessions());
+      void dispatch(fetchDashboardStats());
+      setFeedbackMsg({
+        type: 'success',
+        text: `Has salido de la sesión "${session.nombre}". Para volver a entrar deberás ingresar su UUID en "Unirse a Sesión".`,
+      });
+    } catch (err: unknown) {
+      const errorObj = err as { response?: { data?: { message?: string } }; message?: string };
+      setFeedbackMsg({
+        type: 'error',
+        text: errorObj.response?.data?.message || errorObj.message || 'No fue posible salir de la sesión.',
+      });
+    } finally {
+      setLeavingSessionId(null);
     }
   };
 
@@ -187,7 +221,7 @@ export const SessionsPage: React.FC = () => {
             No tienes sesiones colaborativas activas
           </Typography>
           <Typography variant="body1" color="text.secondary" sx={{ maxWidth: 480, mx: 'auto', mb: 3 }}>
-            Crea una nueva sala colaborativa para empezar a programar en tiempo real junto a tu equipo.
+            Crea una nueva sala colaborativa o únete con un UUID desde el Dashboard para empezar a programar en tiempo real junto a tu equipo.
           </Typography>
           <Button
             variant="contained"
@@ -286,7 +320,7 @@ export const SessionsPage: React.FC = () => {
                       Entrar al Workspace
                     </Button>
 
-                    {isOwner && (
+                    {isOwner ? (
                       <Button
                         variant="outlined"
                         color="error"
@@ -295,6 +329,17 @@ export const SessionsPage: React.FC = () => {
                         sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
                       >
                         Eliminar
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="outlined"
+                        color="warning"
+                        disabled={leavingSessionId === session.id}
+                        startIcon={<ExitToAppRoundedIcon />}
+                        onClick={() => void handleLeaveSession(session)}
+                        sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
+                      >
+                        {leavingSessionId === session.id ? 'Saliendo…' : 'Salir'}
                       </Button>
                     )}
                   </CardActions>
@@ -334,6 +379,7 @@ export const SessionsPage: React.FC = () => {
         onClose={() => {
           setIsCreateModalOpen(false);
           void dispatch(fetchActiveSessions());
+          void dispatch(fetchDashboardStats());
         }}
       />
     </Box>

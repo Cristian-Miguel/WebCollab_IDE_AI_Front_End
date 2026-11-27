@@ -116,6 +116,7 @@ export const useYjsMonaco = ({
             bindingRef.current.destroy();
             bindingRef.current = null;
           }
+          provider.shouldConnect = false;
           provider.disconnect();
           provider.destroy();
           destroySessionYDoc(sessionId);
@@ -137,6 +138,7 @@ export const useYjsMonaco = ({
       }
       try {
         provider.off('status', handleStatus);
+        provider.shouldConnect = false;
         provider.disconnect();
         provider.destroy();
       } catch {

@@ -33,6 +33,28 @@ export const fetchActiveSessions = createAsyncThunk<SessionModel[], void, { reje
   }
 );
 
+export const fetchSessionById = createAsyncThunk<
+  JoinSessionResponseData,
+  string,
+  { rejectValue: { status: number; message: string } }
+>('dashboard/fetchSessionById', async (sessionId: string, { rejectWithValue }) => {
+  try {
+    return await dashboardService.getSessionById(sessionId);
+  } catch (error: unknown) {
+    const err = error as {
+      response?: { status?: number; data?: { message?: string } };
+      message?: string;
+    };
+    const status = err.response?.status || 500;
+    const message =
+      err.response?.data?.message ||
+      (status === 403
+        ? 'No perteneces a esta sesión colaborativa. Ingresa el UUID en "Unirse a Sesión" para entrar.'
+        : err.message || 'Error al verificar acceso a la sesión');
+    return rejectWithValue({ status, message });
+  }
+});
+
 export const createSession = createAsyncThunk<SessionModel, CreateSessionPayload, { rejectValue: string }>(
   'dashboard/createSession',
   async (payload: CreateSessionPayload, { rejectWithValue }) => {
@@ -105,6 +127,26 @@ export const dashboardSlice = createSlice({
     updateParticipantsList: (state, action: PayloadAction<SessionParticipantModel[]>) => {
       state.participants = action.payload;
     },
+    removeSessionFromStore: (state, action: PayloadAction<string>) => {
+      const sessionId = action.payload;
+      state.sessions = state.sessions.filter((s) => s.id !== sessionId);
+      if (state.currentSession?.id === sessionId) {
+        state.currentSession = null;
+        state.participants = [];
+      }
+      if (state.stats?.userSessions?.items) {
+        const beforeLen = state.stats.userSessions.items.length;
+        state.stats.userSessions.items = state.stats.userSessions.items.filter(
+          (s) => s.id !== sessionId
+        );
+        if (state.stats.userSessions.items.length < beforeLen) {
+          state.stats.userSessions.totalParticipating = Math.max(
+            0,
+            state.stats.userSessions.totalParticipating - 1
+          );
+        }
+      }
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -119,6 +161,19 @@ export const dashboardSlice = createSlice({
       .addCase(fetchActiveSessions.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload || 'No fue posible obtener las sesiones activas';
+      })
+      .addCase(fetchSessionById.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchSessionById.fulfilled, (state, action: PayloadAction<JoinSessionResponseData>) => {
+        state.loading = false;
+        state.currentSession = action.payload.session;
+        state.participants = action.payload.participants;
+      })
+      .addCase(fetchSessionById.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload?.message || 'No tienes acceso a esta sesión colaborativa';
       })
       .addCase(createSession.pending, (state) => {
         state.loading = true;
@@ -173,5 +228,10 @@ export const dashboardSlice = createSlice({
   },
 });
 
-export const { clearDashboardError, setCurrentSession, updateParticipantsList } = dashboardSlice.actions;
+export const {
+  clearDashboardError,
+  setCurrentSession,
+  updateParticipantsList,
+  removeSessionFromStore,
+} = dashboardSlice.actions;
 export const dashboardReducer = dashboardSlice.reducer;

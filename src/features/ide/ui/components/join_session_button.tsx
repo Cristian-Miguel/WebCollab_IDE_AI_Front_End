@@ -9,7 +9,12 @@ import {
 } from '@mui/material';
 import MeetingRoomRoundedIcon from '@mui/icons-material/MeetingRoomRounded';
 import { useAppDispatch, useAppSelector } from '../../../../core/hooks/redux_hooks';
-import { joinSession, clearDashboardError } from '../../../dashboard/store/dashboard_slice';
+import {
+  joinSession,
+  clearDashboardError,
+  fetchActiveSessions,
+  fetchDashboardStats,
+} from '../../../dashboard/store/dashboard_slice';
 
 interface JoinSessionButtonProps {
   sessionId?: string;
@@ -41,6 +46,8 @@ export const JoinSessionButton: React.FC<JoinSessionButtonProps> = ({
 
     const resultAction = await dispatch(joinSession(targetSessionId));
     if (joinSession.fulfilled.match(resultAction)) {
+      void dispatch(fetchActiveSessions());
+      void dispatch(fetchDashboardStats());
       if (onJoined) {
         onJoined(targetSessionId);
       } else {

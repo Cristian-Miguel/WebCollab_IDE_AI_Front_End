@@ -14,22 +14,27 @@ import {
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import WorkspacePremiumRoundedIcon from '@mui/icons-material/WorkspacePremiumRounded';
 import PersonRemoveRoundedIcon from '@mui/icons-material/PersonRemoveRounded';
+import ExitToAppRoundedIcon from '@mui/icons-material/ExitToAppRounded';
 import type { PresenceParticipant } from '../types/presence_types';
 
 interface UserBadgeProps {
   participant: PresenceParticipant;
   isOnline: boolean;
   canKick?: boolean;
+  canLeave?: boolean;
   isKicking?: boolean;
   onKick?: (participant: PresenceParticipant) => void;
+  onLeave?: (participant: PresenceParticipant) => void;
 }
 
 export const UserBadge: React.FC<UserBadgeProps> = ({
   participant,
   isOnline,
   canKick = false,
+  canLeave = false,
   isKicking = false,
   onKick,
+  onLeave,
 }) => {
   const isOwner = participant.rol === 'PROPIETARIO';
   const displayName =
@@ -110,7 +115,7 @@ export const UserBadge: React.FC<UserBadgeProps> = ({
         />
       </Box>
 
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
         <Chip
           size="small"
           label={isOnline ? 'Online' : 'Offline'}
@@ -144,6 +149,34 @@ export const UserBadge: React.FC<UserBadgeProps> = ({
             }}
           >
             Expulsar
+          </Button>
+        )}
+
+        {canLeave && !isOwner && onLeave && (
+          <Button
+            size="small"
+            color="warning"
+            variant="outlined"
+            disabled={isKicking}
+            startIcon={
+              isKicking ? (
+                <CircularProgress size={14} color="warning" />
+              ) : (
+                <ExitToAppRoundedIcon fontSize="small" />
+              )
+            }
+            onClick={() => onLeave(participant)}
+            sx={{
+              textTransform: 'none',
+              fontWeight: 600,
+              fontSize: '0.75rem',
+              py: 0.25,
+              px: 1,
+              borderRadius: 1.5,
+              minWidth: 'auto',
+            }}
+          >
+            Salir de la sesión
           </Button>
         )}
       </Box>

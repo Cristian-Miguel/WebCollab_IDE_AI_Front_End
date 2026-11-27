@@ -10,7 +10,12 @@ import {
   setKickedMessage,
   clearPresenceState,
 } from '../store/presenceSlice';
-import { updateParticipantsList } from '../../../features/dashboard/store/dashboard_slice';
+import {
+  updateParticipantsList,
+  removeSessionFromStore,
+  fetchActiveSessions,
+  fetchDashboardStats,
+} from '../../../features/dashboard/store/dashboard_slice';
 import { destroySessionYDoc } from '../../../features/preview/utils/yjsDocRegistry';
 import {
   WS_DISCONNECT_LIMIT_REACHED,
@@ -30,7 +35,9 @@ export interface SocketErrorWithData extends Error {
  * HU-12-14 & HU-26: Hook de cliente Socket.IO Handshake y control de presencia en tiempo real.
  * - Calcula online exclusivamente desde el evento en tiempo real de presencia (activeUserIds / sockets vivos).
  * - Emite leave_session al desmontar y limpia presencia al desconectar.
- * - Escucha el evento user_kicked: desconecta Socket.IO y Yjs, muestra alerta y redirige a /dashboard.
+ * - Escucha user_kicked / session_removed / session_deleted y rechazos 403 NOT_A_PARTICIPANT:
+ *   destruye WebsocketProvider (con reconexión desactivada), desconecta Socket.IO, elimina la sesión de Redux,
+ *   recarga Dashboard y Sesiones Activas, muestra notificación y redirige a /dashboard.
  */
 export const usePresenceSocket = (
   sessionId: string,
@@ -48,7 +55,46 @@ export const usePresenceSocket = (
     }
 
     let isMounted = true;
+    let handledEviction = false;
     const socket = createSessionSocket(sessionId, userId);
+
+    const handleEvictionAndRedirect = (alertMsg: string) => {
+      if (handledEviction) {
+        return;
+      }
+      handledEviction = true;
+
+      if (isMounted) {
+        dispatch(setKickedMessage(alertMsg));
+        dispatch(setPresenceError(alertMsg));
+        dispatch(setPresenceConnected(false));
+        setWsError(alertMsg);
+      }
+
+      // 1. Destruir inmediatamente WebsocketProvider (con reconexión desactivada) y desconectar Socket.IO
+      try {
+        window.dispatchEvent(
+          new CustomEvent('yjs:force-disconnect', { detail: { sessionId } })
+        );
+        socket.disconnect();
+        closeAllActiveConnections();
+        destroySessionYDoc(sessionId);
+      } catch {
+        // ignore
+      }
+
+      // 2. Eliminar la sesión del estado global de Redux y recargar Dashboard y Sesiones Activas
+      dispatch(clearPresenceState());
+      dispatch(removeSessionFromStore(sessionId));
+      void dispatch(fetchActiveSessions());
+      void dispatch(fetchDashboardStats());
+
+      // 3. Mostrar notificación clara y redirigir a /dashboard
+      navigate('/dashboard', {
+        replace: true,
+        state: { kickedAlert: alertMsg, notice: alertMsg },
+      });
+    };
 
     const handleParticipantsUpdate = (payload: {
       sessionId: string;
@@ -57,7 +103,7 @@ export const usePresenceSocket = (
       activeCount?: number;
       disconnectedUserId?: string;
     }) => {
-      if (!isMounted || !payload) {
+      if (!isMounted || !payload || handledEviction) {
         return;
       }
 
@@ -66,7 +112,6 @@ export const usePresenceSocket = (
       }
 
       const rawParticipants = payload.participants ?? [];
-      // Determinar quién está online exclusivamente a partir de activeUserIds del evento en tiempo real
       const liveIds: string[] = Array.isArray(payload.activeUserIds)
         ? payload.activeUserIds
         : rawParticipants.filter((p) => p.activo).map((p) => p.usuarioId);
@@ -86,8 +131,8 @@ export const usePresenceSocket = (
       dispatch(updateParticipantsList(normalizedParticipants));
     };
 
-    const handleUserKicked = (payload: UserKickedPayload) => {
-      if (!isMounted) {
+    const handleUserKickedOrRemoved = (payload: UserKickedPayload & { isSelfLeave?: boolean }) => {
+      if (!isMounted || handledEviction) {
         return;
       }
       if (payload?.sessionId && payload.sessionId !== sessionId) {
@@ -96,34 +141,44 @@ export const usePresenceSocket = (
 
       if (userId && payload?.userId === userId) {
         const alertMsg =
-          payload.message || 'Has sido removido de la sesión colaborativa por el propietario.';
+          payload.message ||
+          (payload.isSelfLeave
+            ? 'Has salido de la sesión colaborativa. Para volver a entrar deberás ingresar su UUID.'
+            : 'Has sido removido de la sesión colaborativa por el propietario.');
 
-        dispatch(setKickedMessage(alertMsg));
-        dispatch(setPresenceError(alertMsg));
-        dispatch(setPresenceConnected(false));
-        setWsError(alertMsg);
-
-        // Desconectar Socket.IO y Yjs inmediatamente
-        try {
-          window.dispatchEvent(
-            new CustomEvent('yjs:force-disconnect', { detail: { sessionId } })
-          );
-          socket.disconnect();
-          closeAllActiveConnections();
-          destroySessionYDoc(sessionId);
-        } catch {
-          // ignore
-        }
-
-        window.alert(alertMsg);
-        navigate('/dashboard', {
-          replace: true,
-          state: { kickedAlert: alertMsg },
-        });
+        handleEvictionAndRedirect(alertMsg);
       }
     };
 
-    const handleLimitReachedRejection = (rawMessage?: string, code?: number, reason?: string) => {
+    const handleSessionDeleted = (payload: { sessionId?: string; message?: string }) => {
+      if (!isMounted || handledEviction) {
+        return;
+      }
+      if (payload?.sessionId && payload.sessionId !== sessionId) {
+        return;
+      }
+      const alertMsg =
+        payload?.message || 'La sesión colaborativa ha sido eliminada por su propietario.';
+      handleEvictionAndRedirect(alertMsg);
+    };
+
+    const handleLimitOrMembershipRejection = (
+      rawMessage?: string,
+      code?: number,
+      reason?: string
+    ) => {
+      const isNotParticipant =
+        reason === 'NOT_A_PARTICIPANT' ||
+        rawMessage?.includes('NOT_A_PARTICIPANT') ||
+        rawMessage?.includes('Not a participant');
+
+      if (isNotParticipant) {
+        handleEvictionAndRedirect(
+          'No perteneces a esta sesión colaborativa. Ingresa el UUID en "Unirse a Sesión" para volver a entrar.'
+        );
+        return;
+      }
+
       const isCapacityRejected =
         code === 403 ||
         reason === 'SESSION_FULL' ||
@@ -148,7 +203,7 @@ export const usePresenceSocket = (
     };
 
     socket.on('connect', () => {
-      if (isMounted) {
+      if (isMounted && !handledEviction) {
         dispatch(setPresenceConnected(true));
         dispatch(setPresenceError(null));
         setWsError(null);
@@ -159,12 +214,14 @@ export const usePresenceSocket = (
     socket.on('user_joined', handleParticipantsUpdate);
     socket.on('presence_updated', handleParticipantsUpdate);
     socket.on('user_left', handleParticipantsUpdate);
-    socket.on('user_kicked', handleUserKicked);
+    socket.on('user_kicked', handleUserKickedOrRemoved);
+    socket.on('session_removed', handleUserKickedOrRemoved);
+    socket.on('session_deleted', handleSessionDeleted);
 
     socket.on(
       'session_error',
       (errPayload: { code?: number; reason?: string; message?: string }) => {
-        handleLimitReachedRejection(
+        handleLimitOrMembershipRejection(
           errPayload?.message,
           errPayload?.code,
           errPayload?.reason
@@ -173,7 +230,7 @@ export const usePresenceSocket = (
     );
 
     socket.on('connect_error', (err: SocketErrorWithData) => {
-      handleLimitReachedRejection(
+      handleLimitOrMembershipRejection(
         err.data?.message || err.message,
         err.data?.code,
         err.data?.reason
@@ -181,7 +238,7 @@ export const usePresenceSocket = (
     });
 
     socket.on('disconnect', (reason: string) => {
-      if (isMounted) {
+      if (isMounted && !handledEviction) {
         dispatch(setPresenceConnected(false));
         dispatch(setOnlineUserIds([]));
         if (reason === 'io server disconnect') {

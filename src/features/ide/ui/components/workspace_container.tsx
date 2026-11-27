@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Box,
   Typography,
@@ -6,18 +7,28 @@ import {
   Chip,
   Alert,
   Grid,
+  CircularProgress,
 } from '@mui/material';
 import CodeRoundedIcon from '@mui/icons-material/CodeRounded';
 import { useAppDispatch, useAppSelector } from '../../../../core/hooks/redux_hooks';
-import { joinSession } from '../../../dashboard/store/dashboard_slice';
-import { setOnlineUsers } from '../../../presence/store/presenceSlice';
+import {
+  fetchSessionById,
+  removeSessionFromStore,
+  fetchActiveSessions,
+  fetchDashboardStats,
+} from '../../../dashboard/store/dashboard_slice';
+import {
+  setOnlineUsers,
+  clearPresenceState,
+} from '../../../presence/store/presenceSlice';
 import { usePresenceSocket } from '../../../presence/hooks/usePresenceSocket';
 import { PresenceSidebar } from '../../../presence/components/PresenceSidebar';
-import { JoinSessionButton } from './join_session_button';
 import { useAuth } from '../../../auth/hook/use_auth';
 import { EditorContainer } from '../../../editor/components/EditorContainer';
 import { PreviewPanel } from '../../../preview/components/PreviewPanel';
 import { AIAssistantPanel } from '../../../ai-assistant/components/AIAssistantPanel';
+import { closeAllActiveConnections } from '../../../../core/config/socket';
+import { destroySessionYDoc } from '../../../preview/utils/yjsDocRegistry';
 
 interface WorkspaceContainerProps {
   sessionId: string;
@@ -25,44 +36,99 @@ interface WorkspaceContainerProps {
 
 export const WorkspaceContainer: React.FC<WorkspaceContainerProps> = ({ sessionId }) => {
   const dispatch = useAppDispatch();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { currentSession, participants, error } = useAppSelector((state) => state.dashboard);
   const { isConnected } = useAppSelector((state) => state.presence);
   const [joinCompleted, setJoinCompleted] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
-  const joinedRef = useRef<string | null>(null);
+  const [verifyingAccess, setVerifyingAccess] = useState(true);
+  const checkedRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!sessionId || joinedRef.current === sessionId) {
+    if (!sessionId || checkedRef.current === sessionId) {
       return;
     }
-    joinedRef.current = sessionId;
+    checkedRef.current = sessionId;
 
     let isMounted = true;
 
-    const initJoin = async () => {
-      const resultAction = await dispatch(joinSession(sessionId));
+    const verifyMembershipAccess = async () => {
+      setVerifyingAccess(true);
+      const resultAction = await dispatch(fetchSessionById(sessionId));
       if (!isMounted) {
         return;
       }
 
-      if (joinSession.rejected.match(resultAction)) {
-        setJoinError(resultAction.payload || 'No se pudo ingresar a la sesión (Límite de 4 usuarios alcanzado).');
+      if (fetchSessionById.rejected.match(resultAction)) {
+        const status = resultAction.payload?.status;
+        const msg =
+          resultAction.payload?.message ||
+          'No tienes acceso a esta sesión colaborativa. Ingresa el UUID en "Unirse a Sesión" para entrar.';
+
+        // Si recibe 403 o 404 entrando a /workspace/:sessionId:
+        // Destruir WebsocketProvider, desconectar Socket.IO, limpiar sesión en Redux, recargar Dashboard y Sesiones Activas y redirigir a /dashboard
+        try {
+          window.dispatchEvent(
+            new CustomEvent('yjs:force-disconnect', { detail: { sessionId } })
+          );
+          closeAllActiveConnections();
+          destroySessionYDoc(sessionId);
+        } catch {
+          // ignore
+        }
+
+        dispatch(clearPresenceState());
+        dispatch(removeSessionFromStore(sessionId));
+        void dispatch(fetchActiveSessions());
+        void dispatch(fetchDashboardStats());
+
+        setJoinError(msg);
+        setVerifyingAccess(false);
+
+        if (status === 403 || status === 404) {
+          navigate('/dashboard', {
+            replace: true,
+            state: { notice: msg, kickedAlert: msg },
+          });
+        }
         return;
       }
 
       dispatch(setOnlineUsers(resultAction.payload.participants));
       setJoinCompleted(true);
+      setVerifyingAccess(false);
     };
 
-    void initJoin();
+    void verifyMembershipAccess();
 
     return () => {
       isMounted = false;
     };
-  }, [sessionId, dispatch]);
+  }, [sessionId, dispatch, navigate]);
 
   const { wsError } = usePresenceSocket(sessionId, user?.uuid, joinCompleted);
+
+  if (verifyingAccess && !joinCompleted) {
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', py: 8, gap: 2 }}>
+        <CircularProgress />
+        <Typography variant="body2" color="text.secondary">
+          Verificando membresía en la sesión colaborativa...
+        </Typography>
+      </Box>
+    );
+  }
+
+  if (!joinCompleted) {
+    return (
+      <Box sx={{ py: 4 }}>
+        <Alert severity="error">
+          {joinError || error || 'No tienes acceso a esta sesión colaborativa.'}
+        </Alert>
+      </Box>
+    );
+  }
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -101,7 +167,6 @@ export const WorkspaceContainer: React.FC<WorkspaceContainerProps> = ({ sessionI
                     color={joinCompleted ? 'info' : 'default'}
                     variant="outlined"
                   />
-                  <JoinSessionButton sessionId={sessionId} onJoined={() => {}} />
                 </Box>
               </Box>
             </Paper>

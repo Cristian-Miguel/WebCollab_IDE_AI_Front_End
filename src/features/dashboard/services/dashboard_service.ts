@@ -6,6 +6,7 @@ import type {
   DashboardStatsModel,
   JoinSessionResponseData,
   SessionModel,
+  SessionParticipantModel,
 } from '../types/session_types';
 
 export const dashboardService = {
@@ -14,6 +15,16 @@ export const dashboardService = {
       API_ROUTES.SESSIONS
     );
     return response.data.data || [];
+  },
+
+  getSessionById: async (sessionId: string): Promise<JoinSessionResponseData> => {
+    const response = await api.get<SuccessResponse<JoinSessionResponseData>>(
+      `${API_ROUTES.SESSIONS}/${encodeURIComponent(sessionId)}`
+    );
+    if (!response.data.data) {
+      throw new Error(response.data.message || 'No se pudo obtener la sesión colaborativa');
+    }
+    return response.data.data;
   },
 
   createSession: async (payload: CreateSessionPayload): Promise<SessionModel> => {
@@ -33,6 +44,33 @@ export const dashboardService = {
     );
     if (!response.data.data) {
       throw new Error(response.data.message || 'Error al eliminar la sesión colaborativa');
+    }
+    return response.data.data;
+  },
+
+  removeParticipant: async (
+    sessionId: string,
+    userId: string
+  ): Promise<{
+    sessionId: string;
+    kickedUserId: string;
+    isSelfLeave?: boolean;
+    participants: SessionParticipantModel[];
+  }> => {
+    const response = await api.delete<
+      SuccessResponse<{
+        sessionId: string;
+        kickedUserId: string;
+        isSelfLeave?: boolean;
+        participants: SessionParticipantModel[];
+      }>
+    >(
+      `${API_ROUTES.SESSIONS}/${encodeURIComponent(sessionId)}/participants/${encodeURIComponent(
+        userId
+      )}`
+    );
+    if (!response.data.data) {
+      throw new Error(response.data.message || 'No se pudo remover al participante de la sesión');
     }
     return response.data.data;
   },
