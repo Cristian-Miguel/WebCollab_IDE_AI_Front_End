@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -7,12 +7,12 @@ import {
   Chip,
   Alert,
   Grid,
-  CircularProgress,
 } from '@mui/material';
 import CodeRoundedIcon from '@mui/icons-material/CodeRounded';
 import { useAppDispatch, useAppSelector } from '../../../../core/hooks/redux_hooks';
 import {
   fetchSessionById,
+  joinSession,
   removeSessionFromStore,
   fetchActiveSessions,
   fetchDashboardStats,
@@ -37,98 +37,116 @@ interface WorkspaceContainerProps {
 export const WorkspaceContainer: React.FC<WorkspaceContainerProps> = ({ sessionId }) => {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user: rawUser } = useAuth();
+  const user = rawUser as (typeof rawUser & { id?: string }) | null;
+  const userId = user?.id || user?.uuid;
+
   const { currentSession, participants, error } = useAppSelector((state) => state.dashboard);
   const { isConnected } = useAppSelector((state) => state.presence);
-  const [joinCompleted, setJoinCompleted] = useState(false);
+  const [joinCompleted, setJoinCompleted] = useState<boolean>(Boolean(userId || user));
   const [joinError, setJoinError] = useState<string | null>(null);
-  const [verifyingAccess, setVerifyingAccess] = useState(true);
-  const checkedRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!sessionId || checkedRef.current === sessionId) {
+    if (userId || user) {
+      setJoinCompleted(true);
+    }
+  }, [userId, user]);
+
+  useEffect(() => {
+    if (!sessionId || !userId) {
       return;
     }
-    checkedRef.current = sessionId;
 
     let isMounted = true;
+    setJoinCompleted(true);
+    setJoinError(null);
 
-    const verifyMembershipAccess = async () => {
-      setVerifyingAccess(true);
+    const loadSessionMetadataInBackground = async () => {
       const resultAction = await dispatch(fetchSessionById(sessionId));
       if (!isMounted) {
         return;
       }
 
-      if (fetchSessionById.rejected.match(resultAction)) {
-        const status = resultAction.payload?.status;
-        const msg =
-          resultAction.payload?.message ||
-          'No tienes acceso a esta sesión colaborativa. Ingresa el UUID en "Unirse a Sesión" para entrar.';
+      if (fetchSessionById.fulfilled.match(resultAction)) {
+        const fetchedParticipants = resultAction.payload.participants || [];
+        const isAlreadyRegistered = fetchedParticipants.some(
+          (p) => p.usuarioId === userId
+        );
 
-        // Si recibe 403 o 404 entrando a /workspace/:sessionId:
-        // Destruir WebsocketProvider, desconectar Socket.IO, limpiar sesión en Redux, recargar Dashboard y Sesiones Activas y redirigir a /dashboard
-        try {
-          window.dispatchEvent(
-            new CustomEvent('yjs:force-disconnect', { detail: { sessionId } })
-          );
-          closeAllActiveConnections();
-          destroySessionYDoc(sessionId);
-        } catch {
-          // ignore
+        if (!isAlreadyRegistered) {
+          const joinAction = await dispatch(joinSession(sessionId));
+          if (!isMounted) {
+            return;
+          }
+          if (joinSession.fulfilled.match(joinAction)) {
+            dispatch(setOnlineUsers(joinAction.payload.participants));
+            return;
+          }
         }
 
-        dispatch(clearPresenceState());
-        dispatch(removeSessionFromStore(sessionId));
-        void dispatch(fetchActiveSessions());
-        void dispatch(fetchDashboardStats());
-
-        setJoinError(msg);
-        setVerifyingAccess(false);
-
-        if (status === 403 || status === 404) {
-          navigate('/dashboard', {
-            replace: true,
-            state: { notice: msg, kickedAlert: msg },
-          });
-        }
+        dispatch(setOnlineUsers(fetchedParticipants));
         return;
       }
 
-      dispatch(setOnlineUsers(resultAction.payload.participants));
-      setJoinCompleted(true);
-      setVerifyingAccess(false);
+      if (fetchSessionById.rejected.match(resultAction)) {
+        const status = resultAction.payload?.status;
+
+        if (status === 404) {
+          const notFoundMsg =
+            resultAction.payload?.message ||
+            'La sesión colaborativa solicitada no existe o ha sido cerrada.';
+
+          try {
+            window.dispatchEvent(
+              new CustomEvent('yjs:force-disconnect', { detail: { sessionId } })
+            );
+            closeAllActiveConnections();
+            destroySessionYDoc(sessionId);
+          } catch {
+            // ignore
+          }
+
+          dispatch(clearPresenceState());
+          dispatch(removeSessionFromStore(sessionId));
+          void dispatch(fetchActiveSessions());
+          void dispatch(fetchDashboardStats());
+
+          setJoinError(notFoundMsg);
+          navigate('/dashboard', {
+            replace: true,
+            state: { notice: notFoundMsg, kickedAlert: notFoundMsg },
+          });
+          return;
+        }
+
+        // Si el usuario aún no estaba registrado en la sesión, ejecutar automáticamente joinSession
+        const joinAction = await dispatch(joinSession(sessionId));
+        if (!isMounted) {
+          return;
+        }
+
+        if (joinSession.fulfilled.match(joinAction)) {
+          dispatch(setOnlineUsers(joinAction.payload.participants));
+          setJoinError(null);
+          return;
+        }
+
+        const errMsg =
+          joinAction.payload ||
+          resultAction.payload?.message ||
+          'No fue posible unirse a la sesión colaborativa.';
+        setJoinError(errMsg);
+      }
     };
 
-    void verifyMembershipAccess();
+    void loadSessionMetadataInBackground();
 
     return () => {
       isMounted = false;
     };
-  }, [sessionId, dispatch, navigate]);
+  }, [sessionId, userId, dispatch, navigate]);
 
-  const { wsError } = usePresenceSocket(sessionId, user?.uuid, joinCompleted);
-
-  if (verifyingAccess && !joinCompleted) {
-    return (
-      <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', py: 8, gap: 2 }}>
-        <CircularProgress />
-        <Typography variant="body2" color="text.secondary">
-          Verificando membresía en la sesión colaborativa...
-        </Typography>
-      </Box>
-    );
-  }
-
-  if (!joinCompleted) {
-    return (
-      <Box sx={{ py: 4 }}>
-        <Alert severity="error">
-          {joinError || error || 'No tienes acceso a esta sesión colaborativa.'}
-        </Alert>
-      </Box>
-    );
-  }
+  const { wsError } = usePresenceSocket(sessionId, user?.id || user?.uuid, joinCompleted);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -173,7 +191,7 @@ export const WorkspaceContainer: React.FC<WorkspaceContainerProps> = ({ sessionI
 
             <EditorContainer
               sessionId={sessionId}
-              userId={user?.uuid}
+              userId={user?.id || user?.uuid}
               userName={user?.email || 'Desarrollador'}
             />
 

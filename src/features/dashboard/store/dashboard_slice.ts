@@ -49,8 +49,8 @@ export const fetchSessionById = createAsyncThunk<
     const message =
       err.response?.data?.message ||
       (status === 403
-        ? 'No perteneces a esta sesión colaborativa. Ingresa el UUID en "Unirse a Sesión" para entrar.'
-        : err.message || 'Error al verificar acceso a la sesión');
+        ? 'La sesión ha alcanzado el límite máximo de 4 usuarios activos.'
+        : err.message || 'Error al obtener los detalles de la sesión');
     return rejectWithValue({ status, message });
   }
 });
@@ -173,7 +173,7 @@ export const dashboardSlice = createSlice({
       })
       .addCase(fetchSessionById.rejected, (state, action) => {
         state.loading = false;
-        state.error = action.payload?.message || 'No tienes acceso a esta sesión colaborativa';
+        state.error = action.payload?.message || 'Error al cargar la sesión colaborativa';
       })
       .addCase(createSession.pending, (state) => {
         state.loading = true;
